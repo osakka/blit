@@ -566,8 +566,8 @@
   },
   "ui_coverage": {
     "file": "hibr-ui-glyphs.json",
-    "sha256": "39c1d2ac477cebfe2ce7267fd4517ecf1ed698afa021e9d831db83a1700c86b2",
-    "scalars": 158
+    "sha256": "2b4d0d19db9a3306a61ba9e40d2912d843f245c354a533c752f393acb53a55b2",
+    "scalars": 166
   },
   "icon_licenses": [
     {
