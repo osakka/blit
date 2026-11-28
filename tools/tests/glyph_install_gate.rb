@@ -364,8 +364,9 @@ Dir.mktmpdir('blit-glyph-install') do |work|
     check(code == 200 && q_code == 507 && body['code'] == 'glyph_quota_exhausted' && F.digest(store) == digest &&
           listing.dig('ledger', 'users', 'quota') == 2,
           "glyph_user_quota 2: a 3-glyph set for a new uid is 507 #{body['code'] rescue body}, nothing changed")
-    code, = F.http(PORT, TOKEN, 'PUT', '/v1/fonts/glyphs/users/0x10/x-fa', body: 'x')
-    check(code == 400, "a uid that is not one is 400 (#{code})")
+    # As a client uploads: the body only after 100 Continue (F.import).
+    code, = F.import(PORT, TOKEN, 'x-fa', set, scope: 'users/0x10')
+    check(code == 400, "a uid that is not one is 400, from the headers (#{code})")
 
     # A uid's sets are verified again and served after a restart.
     (document['server'] ||= {})['glyph_user_quota'] = 8192
