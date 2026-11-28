@@ -719,7 +719,7 @@ const BlitFont *blit_font_cell_source(const BlitFont *font,
     BlitRasterGlyph glyph;
     if (!wide || !blit_font_has_glyph(wide, codepoint)) return font;
     if (font && font->raster_get &&
-        font->raster_get(font->raster_state, codepoint, 2, 0, 0, &glyph) &&
+        font->raster_get(font->raster_state, codepoint, 2, 0, 0, NULL, &glyph) &&
         !glyph.fallback) return font;
     return wide;
 }
@@ -886,4 +886,16 @@ void blit_font_installed_changed(void)
 unsigned long blit_font_installed_generation(void)
 {
     return font_installed_generation;
+}
+
+static BlitFontInstalledVisible font_installed_visible;
+
+void blit_font_set_installed_visible(BlitFontInstalledVisible visible)
+{
+    font_installed_visible = visible;
+}
+
+int blit_font_installed_visible(const BlitGlyphView *view, uint32_t codepoint)
+{
+    return !font_installed_visible || font_installed_visible(view, codepoint);
 }

@@ -1371,6 +1371,7 @@ holds `font` (`font_id` with `scale` or `size_px`, and `hinting`) and `server` v
 `render_interval_ms` (1–100), `pane_layout`, `display_backend`,
 `kms_compositor`, `kms_frame_timing`, `kms_async_pageflip`,
 `effects_animation_hz` (`"auto"` or 10–240; see "Animation"),
+`glyph_user_quota` (0–8192; see "Installed glyph sets"),
 `graphics_session_budget_mib`,
 `graphics_server_budget_mib`, `graphics_texture_budget_mib` (1–65536; see
 "Picture memory"), `restart_after_update`, `expect_desktop` and
@@ -2284,29 +2285,57 @@ starting with a letter; a name 1-96 octets of `a`-`z`, `0`-`9`, `-` and
 `_`, starting with a letter or digit. Anything else -- an uppercase letter,
 a separator (`/ ; , = : . @`), a percent escape, a space or control byte, a
 bad or repeated `after` or `limit`, an unknown parameter, any query on a
-lookup -- is a 400 `malformed_query` whose body is always the same text,
-so nothing of the request is echoed. A set this server does not serve is a
-404 `unknown_set`; a name its set never had, a 404 `unknown_name`. An
-installed set that was removed answers 410 `uninstalled`, for the set and
-for its names. Authentication is the same as other read endpoints; the
-routes are read-only (any other method is a 405).
+lookup but `session` -- is a 400 `malformed_query` whose body is always the
+same text, so nothing of the request is echoed. A set this server does not
+serve is a 404 `unknown_set`; a name its set never had, a 404
+`unknown_name`. An installed set that was removed answers 410
+`uninstalled`, for the set and for its names. Authentication is the same as
+other read endpoints; the routes are read-only (any other method is a
+405).
+
+**Views (ADR 0245, phase 2b).** Each of these routes takes `session=<id>`
+(a terminal session's id, as `/v1/terminal-sessions` lists it; 404
+`session_not_found` otherwise): the answer is then that session's view of
+the installed sets -- the shipped and system sets and the sets of the uid
+the session runs as -- where a set its uid installed shadows a system set
+of the same id. Without it the answer is the system view: shipped and
+system sets only. The same view decides what a session's cells draw and
+what the Glyph Protocol's `q` answers there (below).
 
 ### Installed glyph sets
 
 Any icon font can be installed as a glyph set of its own, named and looked
 up like the shipped ones, without colliding with Nerd, Blit or another
 install: Blit gives each of its glyphs a codepoint of its own from a ledger
-(ADR 0245). **Phase 2a** is built: the store, the ledger, signed sets and
-the administrator's own, imported over HTTP into the `system` scope (every
-session sees them). Not yet: user scope and per-session views (2b), the
-frame socket's `GLYPHS` and the system-directory rescan (2c).
+(ADR 0245). **Phases 2a and 2b** are built: the store, the ledger, signed
+sets and the administrator's own, imported over HTTP into the `system`
+scope (every session sees them) or, signed only, into one uid's scope (only
+that uid's sessions see them). Not yet: the frame socket's `GLYPHS`, through
+which a user's own session imports for itself, and the system-directory
+rescan (2c); until then only this API's token (the administrator's) imports.
 
 ```text
-PUT    /v1/fonts/glyphs/system/{set}           import (a new set or an update)
-DELETE /v1/fonts/glyphs/system/{set}           uninstall
-GET    /v1/fonts/glyphs                        the store, the ledger's use, the limits, every installed set
-GET    /v1/fonts/glyphs/system/{set}/licence   the set's licence text
+PUT    /v1/fonts/glyphs/system/{set}                import for every session (a new set or an update)
+PUT    /v1/fonts/glyphs/users/{uid}/{set}           import for one uid's sessions (signed sets only)
+DELETE /v1/fonts/glyphs/system/{set}                uninstall
+DELETE /v1/fonts/glyphs/users/{uid}/{set}           uninstall that uid's copy
+GET    /v1/fonts/glyphs                             the store, the ledger's use, the limits, every installed set in every scope
+GET    /v1/fonts/glyphs/system/{set}/licence        the set's licence text
+GET    /v1/fonts/glyphs/users/{uid}/{set}/licence   the same for a uid's copy
 ```
+
+**Scopes and views.** A set installed into `users/{uid}` (`uid` decimal,
+no leading zero) is drawn and looked up only in the sessions that run as
+that uid (a session's uid is the account its program runs as: `user` when
+it was started as another user, Blit's own otherwise). In every other
+session its codepoints draw exactly what a codepoint never allocated draws,
+the Glyph Protocol's `q` answers them `status=` empty, and the set routes
+neither list nor find it. Each scope that installs a set gets codepoints of
+its own, so no two scopes share one and nothing tells one user what another
+installed. A uid that installs a set the system has shadows it in its own
+sessions only: they see their copy, every other session the system's, and a
+cell already showing the system's glyph keeps showing it. Removing the
+uid's copy makes the system's the one its sessions see again.
 
 **Ids.** An installed set's id is `x-<name>`: owner `x` ("a set installed
 on this terminal", glyph sets section 3.1), 1-30 octets of the set-id
@@ -2322,7 +2351,10 @@ uninstall and reinstall; a codepoint is never given to another set or
 name. A name an update drops is **retired** in that set for good (410
 `retired`); an update that brings it back is refused (409
 `glyph_retired_name`). The `system` scope may allocate 24,574 codepoints
-in the machine's life. The ledger is `/var/lib/blit/glyphs/ledger`, made
+in the machine's life; each uid up to `glyph_user_quota` (a setting,
+`server.glyph_user_quota`, 0-8,192, default 8,192), counting the sets it
+removed, which keep theirs; and all user scopes together the other 32,768,
+first come, first served. The ledger is `/var/lib/blit/glyphs/ledger`, made
 durable before a set becomes visible. Resetting it means stopping Blit and
 removing the store, which breaks every codepoint already printed.
 
@@ -2335,7 +2367,9 @@ the keys the updater uses; the manifest's first line keeps a glyph-set
 signature from passing as a release signature and the reverse.
 `tools/release/blit-sign glyphs` writes both. The **administrator's own**
 font is accepted unsigned over this (root's) token into `system` only, and
-reported `verified: false`. Every part is checked before anything is
+reported `verified: false`; into a user scope only signed sets go (an
+unsigned one is 403 `glyph_scope` from the headers, before a byte is
+staged). Every part is checked before anything is
 parsed: the signature, the manifest, each part's hash; then the names file
 (at most 8,192 glyphs), then the font with FreeType from the same bytes
 (one face, scalable, at most 65,535 glyphs, every name's `code` in its
@@ -2364,6 +2398,10 @@ X-Blit-Glyph-Parts: names=2210:<sha256> font=31840:<sha256> licence=1088:<sha256
 
 DELETE /v1/fonts/glyphs/system/x-myicons
   -> 200 {"set":"x-myicons","scope":"system","removed":true}
+
+PUT /v1/fonts/glyphs/users/1000/x-fontawesome  (signed: for uid 1000's sessions)
+  -> 201 {"set":"x-fontawesome","scope":"user","uid":1000,"origin":"catalogue","verified":true,
+          "allocated":2052,...}
 ```
 
 The names file (`blit-glyph-names`, JSON, at most 4 MiB) maps each name to
@@ -2403,10 +2441,12 @@ key's, or no key installed), `glyph_manifest_invalid`, `glyph_part_missing`,
 `glyph_hash_mismatch` (the manifest's or the transport's),
 `glyph_names_invalid`, `glyph_font_rejected` (with its reason first:
 `not_a_font`, `collection`, `not_scalable`, `too_many_glyphs`,
-`no_unicode_cmap`, `code_unmapped`); 501 `glyph_scope_unsupported` (user
-scope, phase 2b); 503 `glyph_store_unavailable`; 507 `glyph_ledger_full`,
-`glyph_quota_exhausted`, `glyph_store_full` (64 sets in a scope, 1,024 in
-all, or 512 MiB).
+`no_unicode_cmap`, `code_unmapped`); 403 `glyph_scope` (an unsigned set
+into a user scope); 503 `glyph_store_unavailable`; 507 `glyph_ledger_full`
+(the block, or the user scopes' share of it), `glyph_quota_exhausted` (the
+system's 24,574, or the uid's `glyph_user_quota`), `glyph_store_full` (64
+sets in a scope, 1,024 in all, 512 MiB for the system or 64 MiB for a
+uid). A uid that is not one is 400 `malformed_query`.
 
 **The store** is `/var/lib/blit/glyphs`, `root:root 0700` (the package
 makes it); Blit uses it only when it and every directory above it belong to
@@ -2417,23 +2457,27 @@ the shipped sets are served either way. `GET /v1/fonts/glyphs` reports it:
 ```json
 {"store": {"path": "/var/lib/blit/glyphs", "ready": true, "reason": null},
  "ledger": {"first": "102000", "last": "10fffd", "size": 57342, "allocated": 2092,
-            "free": 55250, "system": {"allocated": 2092, "quota": 24574}},
+            "free": 55250, "system": {"allocated": 2092, "quota": 24574},
+            "users": {"allocated": 0, "share": 32768, "quota": 8192}},
  "limits": {"sets_per_scope": 64, "sets": 1024, "glyphs_per_set": 8192, "names_per_set": 16384,
             "font_bytes": 16777216, "face_glyphs": 65535, "names_bytes": 4194304,
             "licence_bytes": 262144, "manifest_bytes": 512, "signature_bytes": 64,
             "system_bytes": 536870912, "user_bytes": 67108864, "user_allocations": 8192,
             "ledger": 57342},
  "sets": [{"id": "x-fontawesome", "version": "<sha-256>", "installed": 1795689600,
-           "install": {"scope": "system", "origin": "catalogue", ..., "state": "loaded", ...}}],
+           "install": {"scope": "system", "origin": "catalogue", ..., "state": "loaded", ...}},
+          {"id": "x-fontawesome", ..., "install": {"scope": "user", "uid": 1000, ...}}],
  "counters": {"names_parsed": 3, "fonts_opened": 3, "imports": 2, "refusals": 1,
               "removals": 0, "last_import_us": 48210}}
 ```
 
 A refused set has `version: null` and `install: {..., "state": "refused",
 "reason": "glyph_signature_invalid: ..."}`; it is not in `/v1/fonts/sets`.
-The Glyph Protocol's `q ; cp=` answers `status=system` for a codepoint an
-installed set draws, and `status=` empty for one it does not (never
-allocated, uninstalled or refused). `BLIT_GLYPH_STORE` and
+A user scope's set has `install.scope: "user"` and its `uid`, here and
+wherever sets are reported. The Glyph Protocol's `q ; cp=` answers
+`status=system` for a codepoint an installed set in the session's view
+draws, and `status=` empty for one it does not (never allocated,
+uninstalled, refused, or another uid's). `BLIT_GLYPH_STORE` and
 `BLIT_GLYPH_KEYS_DIR` name another store and keys directory, for gates
 only.
 

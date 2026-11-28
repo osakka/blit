@@ -7,6 +7,15 @@
 
 struct BlitRasterGlyph;
 struct BlitCellWord;            /* blit_cell_word.h (ADR 0241) */
+
+/* ADR 0245 section 1: whose installed glyph sets a cell may draw. A
+   session's view is the shipped sets, the system sets and its own uid's;
+   NULL is the system view (shipped and system sets only), which is what
+   anything drawn outside a session's cells gets. */
+typedef struct BlitGlyphView {
+    long uid;
+} BlitGlyphView;
+
 typedef struct BlitFont {
     unsigned char *data;
     size_t size;
@@ -28,10 +37,12 @@ typedef struct BlitFont {
     /* Optional shared native-size rasterizer. Function pointers keep the PSF
        loader and standalone legacy KMS gates independent of FreeType. */
     void *raster_state;
-    /* scalar, columns, the cell's icon pen (ADR 0221: BlitRasterIconPen), glyph. */
-    /* scalar, columns, icon pen, bold (ADR 0240), glyph */
-    int (*raster_get)(void *, uint32_t, int, int, int, struct BlitRasterGlyph *);
-    int (*raster_cluster_get)(void *, const BlitCellCluster *, int, struct BlitRasterGlyph *);
+    /* scalar, columns, the cell's icon pen (ADR 0221: BlitRasterIconPen),
+       bold (ADR 0240), the view the cell is drawn in (ADR 0245; NULL: the
+       system view), glyph. */
+    int (*raster_get)(void *, uint32_t, int, int, int, const BlitGlyphView *, struct BlitRasterGlyph *);
+    int (*raster_cluster_get)(void *, const BlitCellCluster *, int, const BlitGlyphView *,
+                              struct BlitRasterGlyph *);
     /* ADR 0211: one pen's plane of a Slate window glyph. */
     int (*raster_plane_get)(void *, uint32_t, int, struct BlitRasterGlyph *);
     /* ADR 0241: cell `index` (-1: whole) of a run shaped as a word, bold,
@@ -115,5 +126,13 @@ int blit_font_pixel(const BlitFont *font, uint32_t codepoint,
    cache of drawn glyphs -- a raster's, the GLES atlas -- compares it. */
 void blit_font_installed_changed(void);
 unsigned long blit_font_installed_generation(void);
+/* ADR 0245 section 1: may a cell in VIEW draw CODEPOINT? 0 only for a
+   codepoint an installed set of a scope outside the view draws; such a
+   cell is drawn as an uncovered codepoint is, and every cache of drawn
+   glyphs keys it apart (the view is checked before the cache). The glyph
+   store answers (blit_font_set_installed_visible); with none, 1. */
+typedef int (*BlitFontInstalledVisible)(const BlitGlyphView *view, uint32_t codepoint);
+void blit_font_set_installed_visible(BlitFontInstalledVisible visible);
+int blit_font_installed_visible(const BlitGlyphView *view, uint32_t codepoint);
 
 #endif

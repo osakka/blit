@@ -1,9 +1,9 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# ADR 0245 phase 2a: an installed glyph set drawn, over HTTP, into a scratch
-# store, signed with a throwaway key. BLIT_GATE_BACKEND=native (the CPU
-# compositor) or gles; run it under both.
+# ADR 0245 phases 2a and 2b: an installed glyph set drawn, over HTTP, into a
+# scratch store, signed with a throwaway key. BLIT_GATE_BACKEND=native (the
+# CPU compositor) or gles; run it under both.
 #
 #   - first under the pixel font (Terminus, whose raster declines what the
 #     PSF has and draws the rest from the stack), then under Hack:
@@ -23,9 +23,21 @@
 #     a face that is not scalable, not a font, a code the cmap lacks, a font
 #     over 16 MiB (refused from the header, before a byte is staged), a
 #     names file over 8,192 glyphs; an upload cut short leaves nothing;
-#   - the routes: user scope is 2b's (501), the bearer token is required,
-#     a malformed id is 400 malformed_query, the licence is served, the
-#     limits are reported.
+#   - the routes: the bearer token is required, a malformed id is 400
+#     malformed_query, the licence is served, the limits are reported;
+#   - user scope (2b), over HTTP with the administrator's token: an own
+#     (unsigned) set into a user scope is 403 glyph_scope from the headers,
+#     nothing staged; a signed set imported for another uid is not drawn in
+#     this server's session (its uid is the server's): those cells are pixel
+#     for pixel a never-allocated codepoint, q answers status= empty, and
+#     neither the system view nor the session's (?session=) lists or looks
+#     it up; imported for the session's uid it is drawn and found, at its
+#     own codepoints (no scope shares one); a system set of the same id is
+#     shadowed in the session's view only, and back once the user's is
+#     removed; a removed set answers 410 in the view that had it; the
+#     glyph_user_quota setting refuses an import over it with 507 and
+#     nothing changed. (glyph_view_render_gate shows the same codepoint drawn
+#     for its owner and not for another uid on one raster and atlas.)
 
 require 'json'
 require 'net/http'
@@ -239,8 +251,6 @@ Dir.mktmpdir('blit-glyph-install') do |work|
           'an upload cut short leaves nothing in staging')
 
     # Routes.
-    code, body = F.import(PORT, TOKEN, 'x-mine', base, scope: 'users/1000')
-    check(code == 501 && body['code'] == 'glyph_scope_unsupported', "user scope is phase 2b's: #{code}")
     code, = F.import(PORT, nil, 'x-mine', base)
     check(code == 401, "the bearer token is required (#{code})")
     code, body = F.import(PORT, TOKEN, 'X-Bad', base)
@@ -253,6 +263,124 @@ Dir.mktmpdir('blit-glyph-install') do |work|
     check(listing['limits']['font_bytes'] == 16 << 20 && listing['limits']['glyphs_per_set'] == 8192 &&
           listing['ledger']['first'] == '102000' && listing['ledger']['last'] == '10fffd',
           'GET /v1/fonts/glyphs reports the limits and the block')
+
+    # ---- User scope (2b). ----
+    me = Process.euid
+    other = me == 4242 ? 4243 : 4242
+    ledger_of = lambda do |scope|
+      File.readlines(File.join(store, 'ledger')).filter_map do |l|
+        f = l.split
+        [f[4], f[1].to_i(16)] if f[0] == 'a' && f[2] == scope && f[3] == 'x-fa'
+      end.sort.map(&:last)
+    end
+    digest = F.digest(store)
+    code, body = F.import(PORT, TOKEN, 'x-mine', own_set, scope: "users/#{me}")
+    check(code == 403 && body['code'] == 'glyph_scope' && F.digest(store) == digest,
+          "an own (unsigned) set into a user scope: #{code} #{body['code'] rescue body}, nothing staged")
+    code, body = F.import(PORT, TOKEN, 'x-fa', set, scope: "users/#{other}")
+    check(code == 201 && body['scope'] == 'user' && body['uid'] == other && body['verified'] == true,
+          "the signed set imported for uid #{other}: #{code} #{body.inspect[0, 160]}")
+    theirs = ledger_of.call("user-#{other}")
+    never = (File.readlines(File.join(store, 'ledger')).filter_map { |l| l.split[1].to_i(16) if l.start_with?('a ') }.max) + 0x100
+    line = (own + theirs + [never]).map { |cp| [cp].pack('U') }.join(' ')
+    code, session = api('POST', '/v1/terminal-sessions',
+                        { command: '/bin/sh', display_id: 'display-1',
+                          arguments: ['-c', "printf '\\033[?25l\\033[38;2;255;255;255;48;2;0;0;0m\\033[2J\\033[2;3H#{line}'; sleep 600"] })
+    sid = session['id']
+    cols = (0...7).map { |i| 2 + i * 2 }
+    drawn = cells(cols)
+    check(theirs.size == 3 && (3...6).all? { |i| drawn[i] == drawn[6] } && drawn[3] != drawn[0],
+          "uid #{other}'s codepoints are not drawn in this server's session (uid #{me}): each is pixel for pixel " \
+          "the never-allocated U+#{never.to_s(16).upcase}")
+    check(q_answers(theirs) == ['', '', ''], "and q answers status= empty for them")
+    _, sys_sets = api('GET', '/v1/fonts/sets')
+    _, my_sets = api('GET', "/v1/fonts/sets?session=#{sid}")
+    code, = api('GET', "/v1/fonts/sets/x-fa?session=#{sid}")
+    # (x-fa was the system's earlier and removed, so not found here is 410.)
+    check(sys_sets['sets'].none? { |e| e['id'] == 'x-fa' } && my_sets['sets'].none? { |e| e['id'] == 'x-fa' } && code == 410,
+          "neither the system view nor the session's lists or finds uid #{other}'s set (#{code})")
+    _, all = api('GET', '/v1/fonts/glyphs')
+    entry = all['sets'].find { |e| e['id'] == 'x-fa' }
+    check(entry && entry['install']['scope'] == 'user' && entry['install']['uid'] == other,
+          "GET /v1/fonts/glyphs, every scope's, lists it as uid #{other}'s (#{entry.inspect[0, 160]})")
+
+    code, body = F.import(PORT, TOKEN, 'x-fa', set, scope: "users/#{me}")
+    mine = ledger_of.call("user-#{me}")
+    check(code == 201 && body['uid'] == me && mine.size == 3 && (mine & theirs).empty?,
+          "imported for uid #{me} too: its own codepoints (#{mine.map { |c| c.to_s(16) }.join(',')}), none of uid #{other}'s")
+    line = (own + mine + theirs + [never]).map { |cp| [cp].pack('U') }.join(' ')
+    api('DELETE', "/v1/terminal-sessions/#{sid}")
+    _, session = api('POST', '/v1/terminal-sessions',
+                     { command: '/bin/sh', display_id: 'display-1',
+                       arguments: ['-c', "printf '\\033[?25l\\033[38;2;255;255;255;48;2;0;0;0m\\033[2J\\033[2;3H#{line}'; sleep 600"] })
+    sid = session['id']
+    cols = (0...10).map { |i| 2 + i * 2 }
+    drawn = cells(cols)
+    check((0...3).all? { |i| drawn[3 + i] == drawn[i] } && (6...9).all? { |i| drawn[i] == drawn[9] },
+          "in the session's view its uid's codepoints draw the font at its own codes; the other uid's still the replacement")
+    check(q_answers(mine) == %w[system system system] && q_answers(theirs) == ['', '', ''],
+          'q answers status=system for its own, status= empty for the other uid\'s')
+    names = glyphs.map(&:first).sort
+    _, my_sets = api('GET', "/v1/fonts/sets?session=#{sid}")
+    code_mine, found = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}?session=#{sid}")
+    code_sys, = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}")
+    check(my_sets['sets'].count { |e| e['id'] == 'x-fa' } == 1 &&
+          my_sets['sets'].find { |e| e['id'] == 'x-fa' }.dig('install', 'uid') == me &&
+          code_mine == 200 && found['codepoints'] == [mine[0].to_s(16)] && code_sys == 410,
+          "the session's view lists and finds its uid's set at its codepoint (#{code_mine}); the system view does not (#{code_sys})")
+
+    # Shadowing: a system set of the same id.
+    code, = F.import(PORT, TOKEN, 'x-fa', set)
+    sys_cps = ledger_of.call('system')
+    _, found_sys = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}")
+    _, found_mine = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}?session=#{sid}")
+    _, my_sets = api('GET', "/v1/fonts/sets?session=#{sid}")
+    check(code == 201 && found_sys['codepoints'] == [sys_cps[0].to_s(16)] && found_mine['codepoints'] == [mine[0].to_s(16)] &&
+          my_sets['sets'].count { |e| e['id'] == 'x-fa' } == 1,
+          'a system set of the same id: the system view finds the system\'s, the session\'s view its own (shadowed there only)')
+    code, = api('DELETE', "/v1/fonts/glyphs/users/#{me}/x-fa")
+    _, found_mine = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}?session=#{sid}")
+    check(code == 200 && found_mine['codepoints'] == [sys_cps[0].to_s(16)],
+          "the uid's set removed (#{code}): the session's view finds the system's again")
+    code, = api('DELETE', '/v1/fonts/glyphs/system/x-fa')
+    code_gone, gone = api('GET', "/v1/fonts/sets/x-fa?session=#{sid}")
+    check(code == 200 && code_gone == 410 && gone['code'] == 'uninstalled',
+          "both removed: the set answers 410 uninstalled in the view that had it (#{code_gone})")
+    code, = api('DELETE', "/v1/fonts/glyphs/users/#{other}/x-fa")
+    code_none, none = api('DELETE', "/v1/fonts/glyphs/users/#{other}/x-fa")
+    check(code == 200 && code_none == 404 && none['code'] == 'glyph_set_not_installed',
+          "the other uid's removed (#{code}); again: #{code_none}")
+    api('DELETE', "/v1/terminal-sessions/#{sid}")
+
+    # glyph_user_quota: the next user import is held to it.
+    _, settings = api('GET', '/v1/settings')
+    document = settings['document'] || {}
+    (document['server'] ||= {})['glyph_user_quota'] = 2
+    code, = F.http(PORT, TOKEN, 'PUT', '/v1/settings', body: JSON.generate({ document: document }),
+                   headers: { 'Content-Type' => 'application/json', 'If-Match' => settings['revision'].to_s })
+    digest = F.digest(store)
+    q_code, body = F.import(PORT, TOKEN, 'x-fa', set, scope: 'users/4300')
+    _, listing = api('GET', '/v1/fonts/glyphs')
+    check(code == 200 && q_code == 507 && body['code'] == 'glyph_quota_exhausted' && F.digest(store) == digest &&
+          listing.dig('ledger', 'users', 'quota') == 2,
+          "glyph_user_quota 2: a 3-glyph set for a new uid is 507 #{body['code'] rescue body}, nothing changed")
+    code, = F.http(PORT, TOKEN, 'PUT', '/v1/fonts/glyphs/users/0x10/x-fa', body: 'x')
+    check(code == 400, "a uid that is not one is 400 (#{code})")
+
+    # A uid's sets are verified again and served after a restart.
+    (document['server'] ||= {})['glyph_user_quota'] = 8192
+    _, settings = api('GET', '/v1/settings')
+    F.http(PORT, TOKEN, 'PUT', '/v1/settings', body: JSON.generate({ document: document }),
+           headers: { 'Content-Type' => 'application/json', 'If-Match' => settings['revision'].to_s })
+    code, = F.import(PORT, TOKEN, 'x-fa', set, scope: "users/#{me}")
+    F.stop(pid)
+    pid = F.start(PORT, store: store, keys: keys[:keys], token: TOKEN, root: work)
+    _, listing = api('GET', '/v1/fonts/glyphs')
+    entry = listing['sets'].find { |e| e['id'] == 'x-fa' }
+    _, found_mine = api('GET', "/v1/fonts/sets/x-fa/#{names[0]}")
+    check(code == 201 && entry && entry.dig('install', 'uid') == me && entry.dig('install', 'state') == 'loaded' &&
+          ledger_of.call("user-#{me}") == mine,
+          "after a restart uid #{me}'s set is verified again and loaded, at the same codepoints")
   ensure
     F.stop(pid)
   end
@@ -260,7 +388,8 @@ end
 
 if $failures.zero?
   puts "GLYPH_INSTALL_GATE_PASS backend=#{GATE_BACKEND} fonts=terminus,hack drawn=3 redrawn=yes resized=yes removed=replacement own=unverified " \
-       "font_checks=4 limits=2 import_us=#{summary[:import_us]}"
+       "font_checks=4 limits=2 user_scope=own_403+other_uid_hidden+own_uid_drawn+shadowed+410+quota_507 " \
+       "import_us=#{summary[:import_us]}"
 else
   warn "GLYPH_INSTALL_GATE_FAIL #{$failures} checks failed"
   exit 1

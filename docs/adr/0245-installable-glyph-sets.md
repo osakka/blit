@@ -12,10 +12,14 @@
   `glyph_ledger_gate`, `glyph_install_gate`, `glyph_sets_gate`); an
   import runs off the server's loop (Gitea #216,
   `glyph_import_live_gate`). Phase 2a
-  stops there: no user scope, views or shadowing, and
-  `/v1/fonts/glyphs/users/...` answers 501 (2b); no frame-socket `GLYPHS`,
-  `glyph_system_dirs`, rescan or `POST /v1/fonts/glyphs/rescan` (2c).
-  What building it settled is under "Phase 2a as built", below.
+  stops there. Phase 2b built (0.3.140): user scope over HTTP
+  (`/v1/fonts/glyphs/users/{uid}/{set}`, signed sets only, the
+  administrator's token), per-session views drawn and looked up
+  (`session=` on the set routes, `q` per view), shadowing,
+  `glyph_user_quota` (`glyph_install_gate`, `glyph_view_render_gate`).
+  Not built: frame-socket `GLYPHS`, `glyph_system_dirs`, rescan or `POST
+  /v1/fonts/glyphs/rescan` (2c). What building them settled is under
+  "Phase 2a as built" and "Phase 2b as built", below.
 - Date: 2026-11-22; revised the same day with the owner's answers to its
   three open questions (hibr's proposal, approved by the owner 2026-11-22;
   "Decided (2026-11-22)" below)
@@ -889,10 +893,70 @@ changes a decision.
   U+102000-U+10FFFD from every raster and empties the GLES atlas, and every
   cell is drawn again; per set would save little.
 
+## Phase 2b as built
+
+Building 2b settled these points; none changes a decision.
+
+- **Scopes on disk.** A uid's scope is `user-<uid>` in the ledger and
+  `users/<uid>/` in the store, the uid decimal without a leading zero (at
+  most 4294967294). `users/` is made with the store's other directories;
+  `users/<uid>/` (`0700`, the server's own) at a uid's first import. At
+  start a `users/<uid>` that is not a private directory of the server's is
+  skipped and its sets not served. `record.json`'s `install` says `scope:
+  user` and the `uid`.
+- **A session's view** is the uid its program runs as (the session's
+  `frame_uid`: `user`'s when started as another user, Blit's own
+  otherwise), carried by the session and by each KMS view the server hands
+  the compositor. Anything drawn outside a session's cells -- the HUD,
+  window chrome, Blit's own text -- is drawn in the system view.
+- **The view before the cache.** The remap table carries each entry's
+  scope's uid; the glyph store answers one question through
+  `blit_font_set_installed_visible`: may a cell in this view draw this
+  codepoint? Only another uid's loaded set's codepoint is no. The raster
+  asks before its cache (`raster_get_key`), and a codepoint outside the
+  view is drawn by the same path as one never allocated -- the remap lookup
+  skipped -- and cached under its own key (bit 24 above the scalar, beside
+  the pen's and bold's). The CPU compositor's `draw_view` puts the view on
+  the output while it draws a view's cells and takes it off after; the GLES
+  compositor puts whether the codepoint is outside the view in the sprite's
+  key and draws the sprite in that view. So out of view is pixel for pixel
+  never allocated, on both compositors, in either draw order
+  (`glyph_view_render_gate`, which fails if any one of the three checks is
+  taken out).
+- **Shadowing is names.** A uid's set shadows a system set of its id in the
+  uid's set listings and lookups only; the system set's codepoints still
+  draw in that uid's sessions, so a cell already showing the system's glyph
+  keeps showing it (section 1).
+- **HTTP.** Every `/v1/fonts/sets` form takes `session=<id>` (404
+  `session_not_found` for one that does not exist); without it, and in
+  `GET /v1/fonts`, the system view. `GET /v1/fonts/glyphs` lists every
+  scope's sets and `ledger.users` (`allocated`, `share`, `quota`). A
+  removed set answers 410 `uninstalled` in a view whose scope had it.
+- **Unsigned into a user scope.** The record names 403 `glyph_scope` for an
+  `own` set over the frame socket; the same code answers one over HTTP into
+  `users/{uid}`, from the headers, before a byte is staged; the store
+  refuses it too. This is the owner's declined case (b).
+- **The quota.** `glyph_user_quota` is a setting
+  (`server.glyph_user_quota`, 0-8,192, default 8,192), read when an import
+  begins; a uid's allocations are counted from the ledger (its removed
+  sets' included), on the import's worker. All user scopes together are
+  held to the block less the system's share, 32,768: over it is 507
+  `glyph_ledger_full`; over a uid's quota 507 `glyph_quota_exhausted`; a
+  uid's sets over 64 MiB, 507 `glyph_store_full`.
+- **Who imports.** In 2b only the API's token, which is root's (SR-9),
+  imports for a user. A user's own session importing for itself is the
+  frame socket's `GLYPHS` (2c).
+- **Gates and uids.** The gates run unprivileged, so no session of theirs
+  runs as another uid. `glyph_install_gate` imports for a uid that is not
+  the server's and shows the server's own session does not see it, then
+  for the server's uid and shows it does; `glyph_view_render_gate` draws
+  one codepoint for two uids on one raster and one atlas through the
+  store's hooks.
+
 ## Evidence
 
-Phase 2a's gates are built (the Note above); the rest is not, and this
-record stays `proposed`. The gates each phase must add, and pass, before
+Phase 2a's and 2b's gates are built (the Note above); 2c's are not, and
+this record stays `proposed`. The gates each phase must add, and pass, before
 the record is accepted:
 
 - `glyph_ledger_gate`: allocation in name order; a name after an update

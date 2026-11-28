@@ -78,6 +78,9 @@ typedef struct {
     int effect_y;
     int effect_width;
     int effect_height;
+    /* ADR 0245: the session's view of the installed glyph sets, which its
+       cells are drawn in; NULL is the system view. */
+    const BlitGlyphView *glyph_view;
 } BlitKmsSurfaceView;
 
 typedef struct {

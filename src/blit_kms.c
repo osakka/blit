@@ -144,6 +144,9 @@ typedef struct {
     BlitFont *font;
     int glyph_clip_active;
     int glyph_clip_x0, glyph_clip_y0, glyph_clip_x1, glyph_clip_y1;
+    /* ADR 0245: while a view's cells are drawn, that view's glyph view;
+       NULL (the system view) otherwise. */
+    const BlitGlyphView *glyph_view;
     long long effects_frame_us;
     /* ADR 0203: the panel as last presented here (width 0: none). */
     int hud_x, hud_y, hud_width, hud_height, hud_translucent;
@@ -1019,7 +1022,7 @@ static void draw_glyph(KmsOutput *output, const BlitFont *font,
     if (font && font->raster_get && font->raster_blend) {
         BlitRasterGlyph raster;
         int columns = cw > font->raster_cell_width ? 2 : 1;
-        if (font->raster_get(font->raster_state, codepoint, columns, pen, bold, &raster)) {
+        if (font->raster_get(font->raster_state, codepoint, columns, pen, bold, output->glyph_view, &raster)) {
             draw_cell_raster(output, font, &raster, x, y, cw, ch, color, lean, trim);
             return;
         }
@@ -1134,7 +1137,7 @@ static void draw_cell_glyphs(KmsOutput *output, const BlitFont *font,
     if (count && font && font->raster_cluster_get && font->raster_blend &&
         blit_cell_cluster_init(&key, cp, marks, count,
                                cw > font->raster_cell_width ? 2 : 1) &&
-        font->raster_cluster_get(font->raster_state, &key, bold, &raster)) {
+        font->raster_cluster_get(font->raster_state, &key, bold, output->glyph_view, &raster)) {
         draw_cell_raster(output, font, &raster, x, y, cw, ch, fg, lean, 0);
         if (bold) draw_cell_raster(output, font, &raster, x + 1, y, cw, ch, fg, lean, 1);
         return;
@@ -1530,6 +1533,9 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         clip_y1 = view->origin_y + view->rows * ch;
     if (last_row <= first_row || last_column <= first_column)
         return;
+    /* ADR 0245: the session's view while its cells are drawn; off again at
+       the end (effects:), the only way out from here. */
+    output->glyph_view = view->glyph_view;
     zoom_note_dirty(output, clip_x0, clip_y0, clip_x1, clip_y1);
     output->info.drawn_cells += (unsigned long long)(last_column-first_column) *
                                  (last_row-first_row);
@@ -1753,6 +1759,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         }
     }
 effects:
+    output->glyph_view = NULL;
     /* ADR 0186: last, over the rectangle repainted above. */
     apply_view_effects(output, view, clip_x0, clip_y0, clip_x1, clip_y1);
 }

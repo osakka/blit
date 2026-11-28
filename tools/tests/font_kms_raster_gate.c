@@ -60,7 +60,7 @@ static int cluster_view_gate(BlitFont *font, KmsOutput *output, uint32_t *pixels
             memcpy(marks, emoji_samples[sample] + 1, counts[0] * sizeof(*marks));
             CHECK(blit_cell_cluster_init(&key, cp[0], marks, counts[0], span));
             /* The cell is bold (attribute 1): it draws the bold form (ADR 0240). */
-            CHECK(font->raster_cluster_get(font->raster_state, &key, 1, &glyph));
+            CHECK(font->raster_cluster_get(font->raster_state, &key, 1, NULL, &glyph));
             memset(&view, 0, sizeof(view));
             view.columns = span; view.rows = 1; view.stride = 2;
             view.origin_x = view.origin_y = 8;
@@ -119,7 +119,7 @@ int main(int argc, char **argv)
             int columns = scalars[index] == 0x1f600 || scalars[index] == 0x1f514 || scalars[index] == 0x2615 ? 2 : 1;
             int powerline = scalars[index] >= 0xe0b0 && scalars[index] <= 0xe0b3;
             int x, y;
-            CHECK(font.raster_get(font.raster_state, scalars[index], columns, 0, 0, &glyph));
+            CHECK(font.raster_get(font.raster_state, scalars[index], columns, 0, 0, NULL, &glyph));
             for (x = 0; x < 160 * 96; ++x) pixels[x] = 0x123456;
             draw_cell_glyphs(&output, &font, columns == 2 ? &wide : NULL,
                        scalars[index], NULL, 0, 8, 8, glyph.width,

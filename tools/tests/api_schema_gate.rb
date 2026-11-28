@@ -48,7 +48,7 @@ font_active = schema.dig('components','schemas','FontProfiles','properties','act
 raise 'font size policy observation missing' unless
   %w[sizing size_px cell_pixels].all? { |key| font_active.fetch('required').include?(key) } &&
   font_active.dig('properties','sizing','enum') == %w[scale pixels]
-raise "unexpected path count #{paths.length}" unless paths.length == 60
+raise "unexpected path count #{paths.length}" unless paths.length == 62
 # ADR 0233: the Arabizi engine's dry run.
 raise 'arabizi convert contract missing' unless
   paths.dig('/v1/input/arabizi/convert','post','operationId') == 'convertArabizi' &&
@@ -102,6 +102,22 @@ raise 'installed glyph sets contract missing' unless
   # and a removal meanwhile is 409.
   (glyph_schemas.dig('GlyphImport','required') & %w[import_us loop_us]).size == 2 &&
   paths.dig('/v1/fonts/glyphs/system/{set_id}','delete','responses').key?('409')
+# ADR 0245 phase 2b: a uid's scope (signed only: its parts header has the
+# manifest and signature), the views the set routes answer in, the quota.
+raise 'user-scope glyph sets contract missing' unless
+  paths.dig('/v1/fonts/glyphs/users/{uid}/{set_id}','put','operationId') == 'importUserGlyphSet' &&
+  paths.dig('/v1/fonts/glyphs/users/{uid}/{set_id}','delete','operationId') == 'removeUserGlyphSet' &&
+  paths.dig('/v1/fonts/glyphs/users/{uid}/{set_id}/licence','get','operationId') == 'getUserGlyphSetLicence' &&
+  paths.dig('/v1/fonts/glyphs/users/{uid}/{set_id}','put','responses').key?('403') &&
+  paths.dig('/v1/fonts/glyphs/users/{uid}/{set_id}','put','parameters')
+    .find { |p| p['name'] == 'X-Blit-Glyph-Parts' }.dig('schema','pattern').start_with?('^manifest=') &&
+  %w[/v1/fonts/sets /v1/fonts/sets/{set_id} /v1/fonts/sets/{set_id}/{name}].all? do |route|
+    paths.dig(route,'get','parameters').any? { |p| p['$ref'] == '#/components/parameters/GlyphViewSession' }
+  end &&
+  glyph_schemas.dig('GlyphInstall','properties','scope','enum') == %w[system user] &&
+  glyph_schemas.dig('GlyphInstall','properties').key?('uid') &&
+  glyph_schemas.dig('GlyphImport','properties','scope','enum') == %w[system user] &&
+  glyph_schemas.dig('GlyphStore','properties','ledger','required').include?('users')
 # ADR 0212: a catalogue a client can map dynamically -- every cell_geometry
 # entry typed with what it is and which pens to set, a revision, an ETag and
 # a conditional request.

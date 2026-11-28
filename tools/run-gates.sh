@@ -323,7 +323,7 @@ backend_independent() {
     input_identity_gate.sh|pointer_curve_gate.sh|audio_control_gate.sh|\
     evdev_char_gate.sh|native_vt_kernel_gate.sh|vt_watchdog_report_gate.sh|\
     touchpad_gate.sh|motion_trail_gate.rb|graphics_band_gate.rb|\
-    kms_compose_gate.sh|gles_compose_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
+    kms_compose_gate.sh|gles_compose_gate.sh|glyph_view_render_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
     kms_graphics_clip_gate.sh|kms_hotplug_cycles.rb|kms_pointer_phase_gate.rb|\
     surface_damage_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb) return 0 ;;
     esac
@@ -588,7 +588,8 @@ suite_renderer() {
     run_serial_gate settings_writer_gate.rb ruby tools/tests/settings_writer_gate.rb
     run_gate output_capture_gate.rb ruby tools/tests/output_capture_gate.rb
     run_gate braille_gate.rb ruby tools/tests/braille_gate.rb
-    # ADR 0245 phase 2a: an installed set drawn at its ledger codepoints.
+    # ADR 0245 phases 2a and 2b: an installed set drawn at its ledger
+    # codepoints, in the views that hold it.
     run_gate glyph_install_gate.rb ruby tools/tests/glyph_install_gate.rb
     # Gitea #216: a 16 MiB import never holds the loop (frames and the API
     # answer throughout); timed, so alone.
@@ -604,6 +605,9 @@ suite_renderer() {
     run_gate kms_compose_gate.sh "$ROOT"/tools/tests/kms_compose_gate.sh
     run_gate gles_compositor_gate.rb ruby "$ROOT/tools/tests/gles_compositor_gate.rb"
     run_gate gles_compose_gate.sh sh "$ROOT/tools/tests/gles_compose_gate.sh"
+    # ADR 0245 phase 2b: a user set's codepoint drawn only in its uid's view,
+    # the view checked before the raster's cache and the GLES atlas.
+    run_gate glyph_view_render_gate.sh sh "$ROOT/tools/tests/glyph_view_render_gate.sh"
     run_gate icon_transition_gate.sh sh "$ROOT/tools/tests/icon_transition_gate.sh"
     run_gate arabic_screen_gate.sh sh "$ROOT/tools/tests/arabic_screen_gate.sh"
     run_gate pointer_art_gate.sh sh "$ROOT/tools/tests/pointer_art_gate.sh"

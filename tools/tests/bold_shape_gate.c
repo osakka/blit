@@ -16,10 +16,10 @@
 #define CELLS_W 160
 #define CELLS_H 96
 
-static int (*regular_get)(void *, uint32_t, int, int, int, struct BlitRasterGlyph *);
+static int (*regular_get)(void *, uint32_t, int, int, int, const BlitGlyphView *, struct BlitRasterGlyph *);
 static int old_get(void *state, uint32_t cp, int columns, int pen, int bold,
-                   struct BlitRasterGlyph *glyph)
-{ (void)bold; return regular_get(state, cp, columns, pen, 0, glyph); }
+                   const BlitGlyphView *view, struct BlitRasterGlyph *glyph)
+{ (void)bold; return regular_get(state, cp, columns, pen, 0, view, glyph); }
 
 static uint32_t pixels[CELLS_W * CELLS_H], expected[CELLS_W * CELLS_H];
 
@@ -82,7 +82,7 @@ int main(int argc, char **argv)
                     if (cp == 0x2200) cp = 0x2300;
                     if (cp == 0x2400) cp = 0x25a0;
                     if (cp == 0x27c0) cp = 0x2b00;
-                    if (!regular_get(font.raster_state, cp, 1, 0, 0, &regular) ||
+                    if (!regular_get(font.raster_state, cp, 1, 0, 0, NULL, &regular) ||
                         regular.fallback || regular.format != BLIT_RASTER_COVERAGE ||
                         regular.ink_offset_x || regular.ink_offset_y) continue;
                     for (i = 0; i < sizeof(symmetric) / sizeof(symmetric[0]); ++i)

@@ -69,6 +69,11 @@ typedef struct {
        installed set's from the store (ADR 0245 section 8). */
     const char *owner, *scope, *faces, *version;
     int installed;                  /* the store's set index; -1 shipped */
+    /* ADR 0245 section 1: a set of one uid's scope (user 1, that uid) is
+       in that uid's view only, and shadows a system or shipped set of its
+       id there; every other set (user 0) is in every view. */
+    int user;
+    long uid;
 } BlitGlyphSet;
 
 typedef struct {
@@ -878,7 +883,7 @@ static BlitGlyphSets *blit_glyph_table_begin(int installed)
    glyph_add_by), its retired ones with codepoint 0. -1 when it does not
    fit. ID, VERSION and FACES must outlive the table (the store's). */
 static int blit_glyph_table_add_set(BlitGlyphSets *g, const char *id, const char *version,
-                                    const char *faces, int installed)
+                                    const char *faces, int installed, int user, long uid)
 {
     BlitGlyphSet *set;
     if (g->set_count >= g->set_capacity || g->set_count >= 65535) return -1;
@@ -891,6 +896,8 @@ static int blit_glyph_table_add_set(BlitGlyphSets *g, const char *id, const char
     set->faces = faces;
     set->version = version;
     set->installed = installed;
+    set->user = user;
+    set->uid = user ? uid : -1;
     return g->set_count++;
 }
 
@@ -922,15 +929,41 @@ static const char *blit_glyph_set_version(const BlitGlyphSet *set)
     return set->version;
 }
 
-/* A set by id, only one that is served; the id has passed the grammar. */
-static const BlitGlyphSet *blit_glyph_set_find(const char *id, size_t n)
+/* Is SET in VIEW (NULL: the system view), not shadowed there? A user
+   set is in its uid's view; any other set is in every view unless the
+   view's uid has a set of the same id (ADR 0245 section 1, shadowing). */
+static const BlitGlyphSet *blit_glyph_set_find_view(const BlitGlyphView *view, const char *id, size_t n);
+
+static int blit_glyph_set_in_view(const BlitGlyphView *view, const BlitGlyphSet *set)
 {
+    if (!set->loaded) return 0;
+    if (set->user) return view && view->uid == set->uid;
+    return blit_glyph_set_find_view(view, set->id, strlen(set->id)) == set;
+}
+
+/* A set by id as VIEW sees it, only one that is served; the id has passed
+   the grammar. The view's own uid's set first, then the one every view
+   has. */
+static const BlitGlyphSet *blit_glyph_set_find_view(const BlitGlyphView *view, const char *id, size_t n)
+{
+    const BlitGlyphSet *common = NULL;
     int s;
     for (s = 0; s < blit_glyph_sets.set_count; ++s) {
         const BlitGlyphSet *set = &blit_glyph_sets.sets[s];
-        if (set->loaded && strlen(set->id) == n && memcmp(set->id, id, n) == 0) return set;
+        if (!set->loaded || strlen(set->id) != n || memcmp(set->id, id, n) != 0) continue;
+        if (!set->user) {
+            if (!common) common = set;
+        } else if (view && view->uid == set->uid) {
+            return set;
+        }
     }
-    return NULL;
+    return common;
+}
+
+/* A set by id in the system view. */
+static const BlitGlyphSet *blit_glyph_set_find(const char *id, size_t n)
+{
+    return blit_glyph_set_find_view(NULL, id, n);
 }
 
 /* The first name in the set bytewise after `after` (n octets; n 0 is the

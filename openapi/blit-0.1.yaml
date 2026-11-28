@@ -229,9 +229,12 @@ paths:
       summary: The glyph sets Blit answers for by set and name
       description: >-
         ADR 0243 step 3 (docs/protocols/glyph-sets.md): every glyph set the
-        font registry declares and the server could read, in bytewise order
-        of id, the same list GET /v1/fonts reports as `sets`. A set is a
-        table of names, not a face. Takes no query.
+        font registry declares and the server could read, and the installed
+        sets in the view asked for (the system view without `session`), in
+        bytewise order of id; GET /v1/fonts reports the system view's as
+        `sets`. A set is a table of names, not a face.
+      parameters:
+        - $ref: '#/components/parameters/GlyphViewSession'
       responses:
         '200':
           description: The served sets
@@ -255,10 +258,12 @@ paths:
       operationId: getGlyphStore
       summary: The installed glyph sets, the codepoint ledger's use and the limits
       description: >-
-        ADR 0245 phase 2a. The glyph store (/var/lib/blit/glyphs), whether
-        it is in use and why not, the ledger's block (U+102000-U+10FFFD) and
-        how much of it is allocated, the limits, every installed set in
-        every scope (loaded or refused, with its reason), and the import
+        ADR 0245 phases 2a and 2b. The glyph store (/var/lib/blit/glyphs),
+        whether it is in use and why not, the ledger's block
+        (U+102000-U+10FFFD) and how much of it is allocated (in all, to the
+        system, to the user scopes with each uid's glyph_user_quota), the
+        limits, every installed set in every scope, system and each uid's
+        (loaded or refused, with its reason), and the import
         counters (names_parsed and fonts_opened move only when a set's
         signature and hashes have passed).
       responses:
@@ -298,8 +303,8 @@ paths:
         on a worker thread (Gitea #216): while an import runs the server
         draws and serves other requests, a second import and any removal
         answer 409 `glyph_import_active`, and this request is answered when
-        the import is done. User scope (/v1/fonts/glyphs/users/...) is
-        501 `glyph_scope_unsupported` until phase 2b.
+        the import is done. A set for one uid's sessions is imported with
+        PUT /v1/fonts/glyphs/users/{uid}/{set_id}.
       parameters:
         - in: header
           name: X-Blit-Glyph-Parts
@@ -383,6 +388,119 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+  /v1/fonts/glyphs/users/{uid}/{set_id}:
+    parameters:
+      - $ref: '#/components/parameters/GlyphUid'
+      - name: set_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/InstalledGlyphSetId'}
+    put:
+      tags: [terminals]
+      operationId: importUserGlyphSet
+      summary: Import a signed glyph set for one uid's sessions (a new set or an update)
+      description: >-
+        ADR 0245 phase 2b. As the system scope's import, into the uid's
+        scope: only the sessions that run as that uid draw and find the set;
+        in every other its codepoints draw what a never-allocated codepoint
+        does. The scope gets codepoints of its own (no two scopes share
+        one), counted against glyph_user_quota for the uid's life and the
+        user scopes' share of the ledger. Signed sets only: one without a
+        manifest and signature is 403 `glyph_scope` from the headers,
+        nothing staged. 507 `glyph_quota_exhausted` (the uid's quota),
+        `glyph_ledger_full` (the share or the block), `glyph_store_full` (64
+        sets in the scope, 1,024 in all, or 64 MiB for the uid). The bearer
+        token is the administrator's: until phase 2c (the frame socket's
+        GLYPHS) only it imports for a user.
+      parameters:
+        - in: header
+          name: X-Blit-Glyph-Parts
+          required: true
+          description: '`<part>=<length>:<sha256>` per part, space-separated, in body order'
+          schema:
+            type: string
+            pattern: '^manifest=[1-9][0-9]*:[0-9a-f]{64} signature=[1-9][0-9]*:[0-9a-f]{64} names=[1-9][0-9]*:[0-9a-f]{64} font=[1-9][0-9]*:[0-9a-f]{64} licence=[1-9][0-9]*:[0-9a-f]{64}$'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '201':
+          description: Imported
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlyphImport'}
+        '400':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '507':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags: [terminals]
+      operationId: removeUserGlyphSet
+      summary: Uninstall a uid's copy of a glyph set
+      description: >-
+        The uid's copy goes, nothing else: the system's and other uids'
+        copies stay. The ledger keeps its allocations (reinstalling gives
+        them back, and they still count against the uid's quota). The uid's
+        sessions then see a system set of the id, if any, else 410
+        `uninstalled`. 409 `glyph_import_active` while an import is under
+        way.
+      responses:
+        '200':
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [set, scope, uid, removed]
+                properties:
+                  set: {$ref: '#/components/schemas/InstalledGlyphSetId'}
+                  scope: {type: string, const: user}
+                  uid: {type: integer, minimum: 0}
+                  removed: {type: boolean, const: true}
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/fonts/glyphs/users/{uid}/{set_id}/licence:
+    parameters:
+      - $ref: '#/components/parameters/GlyphUid'
+      - name: set_id
+        in: path
+        required: true
+        schema: {$ref: '#/components/schemas/InstalledGlyphSetId'}
+    get:
+      tags: [terminals]
+      operationId: getUserGlyphSetLicence
+      summary: A uid's copy of an installed set's licence text, as imported
+      responses:
+        '200':
+          description: The licence
+          content:
+            text/plain:
+              schema: {type: string}
+        '404':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/fonts/sets/{set_id}:
     parameters:
       - $ref: '#/components/parameters/GlyphSetId'
@@ -401,8 +519,9 @@ paths:
         parameter is a 400 `malformed_query` whose body echoes nothing of
         the request; a set this server does not serve is a 404
         `unknown_set`; an installed set that was removed, a 410
-        `uninstalled`.
+        `uninstalled`. In the view `session` asks for, or the system view.
       parameters:
+        - $ref: '#/components/parameters/GlyphViewSession'
         - name: after
           in: query
           required: false
@@ -444,8 +563,11 @@ paths:
         not `nerd-md/phone-off`). A deprecated name resolves; a retired one
         is a 410 `retired`, with `replaced_by` when it was replaced; a name
         the set never had is a 404 `unknown_name`; an unknown set a 404
-        `unknown_set`; an address outside the grammar, or any query, a 400
-        `malformed_query` that echoes nothing.
+        `unknown_set`; an address outside the grammar, or any query but
+        `session`, a 400 `malformed_query` that echoes nothing. In the view
+        `session` asks for, or the system view.
+      parameters:
+        - $ref: '#/components/parameters/GlyphViewSession'
       responses:
         '200':
           description: The name's record
@@ -2502,6 +2624,23 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/GlyphSetId'
+    GlyphViewSession:
+      name: session
+      in: query
+      required: false
+      description: >-
+        ADR 0245 section 1: answer in this terminal session's view of the
+        installed glyph sets -- the shipped and system sets and those of
+        the uid the session runs as, a uid's set shadowing a system set of
+        its id -- instead of the system view (shipped and system sets
+        only). A session that does not exist is a 404 `session_not_found`.
+      schema: {type: string, pattern: '^[1-9][0-9]{0,19}$'}
+    GlyphUid:
+      name: uid
+      in: path
+      required: true
+      description: A uid, decimal, no leading zero, at most 4294967294.
+      schema: {type: string, pattern: '^(0|[1-9][0-9]{0,9})$'}
   responses:
     Problem:
       description: Typed API or hardware failure
@@ -2998,6 +3137,7 @@ components:
       required: [scope, origin, via, verified, state]
       properties:
         scope: {type: string, enum: [system, user]}
+        uid: {type: integer, minimum: 0, description: The user scope's uid; only when scope is user.}
         origin: {type: string, enum: [catalogue, own]}
         via: {type: string, enum: [http, frame, dir]}
         verified: {type: boolean, description: Signed by one of Blit's release keys; false for the administrator's own.}
@@ -3013,7 +3153,8 @@ components:
       required: [set, scope, origin, verified, allocated, glyphs, version, import_us, loop_us]
       properties:
         set: {$ref: '#/components/schemas/InstalledGlyphSetId'}
-        scope: {type: string, const: system}
+        scope: {type: string, enum: [system, user]}
+        uid: {type: integer, minimum: 0, description: The user scope's uid; only when scope is user.}
         origin: {type: string, enum: [catalogue, own]}
         verified: {type: boolean}
         allocated: {type: integer, minimum: 0, description: Codepoints this import took from the ledger (new names only).}
@@ -3036,7 +3177,7 @@ components:
           additionalProperties: false
         ledger:
           type: object
-          required: [first, last, size, allocated, free, system]
+          required: [first, last, size, allocated, free, system, users]
           properties:
             first: {type: string, const: '102000'}
             last: {type: string, const: 10fffd}
@@ -3049,6 +3190,15 @@ components:
               properties:
                 allocated: {type: integer, minimum: 0}
                 quota: {type: integer, const: 24574}
+              additionalProperties: false
+            users:
+              type: object
+              required: [allocated, share, quota]
+              description: Every user scope together, their share of the block, and each uid's glyph_user_quota.
+              properties:
+                allocated: {type: integer, minimum: 0}
+                share: {type: integer, const: 32768}
+                quota: {type: integer, minimum: 0, maximum: 8192}
               additionalProperties: false
           additionalProperties: false
         limits:
@@ -3952,6 +4102,16 @@ components:
                     its own refresh; a number is a ceiling, met by ticking
                     every Nth vblank, N = ceil(refresh / number), so the
                     rate is refresh / N (50 on 60 Hz is 30). Applied live.
+                glyph_user_quota:
+                  type: integer
+                  minimum: 0
+                  maximum: 8192
+                  description: >-
+                    The codepoints each uid may be allocated for its
+                    installed glyph sets in the ledger's life (ADR 0245
+                    section 3), its removed sets' included; 8192, the
+                    default and most, when absent. The next user-scope
+                    import is held to it; nothing allocated is taken back.
                 graphics_session_budget_mib:
                   type: integer
                   minimum: 1
@@ -3993,6 +4153,7 @@ components:
                      display_backend_requested, display_backend_active,
                      presentation_configuration, kms_async_pageflip,
                      kms_compositor, kms_frame_timing, effects_animation_hz,
+                     glyph_user_quota,
                      graphics_session_budget_mib, graphics_server_budget_mib,
                      graphics_texture_budget_mib, restart_after_update,
                      expect_desktop, login, login_restart_required, pointer,
@@ -4030,6 +4191,7 @@ components:
                 The setting in use, `auto` when the document is silent. Each
                 output's resulting rate is `effects.animation_hz` in
                 `/v1/diagnostics`.
+            glyph_user_quota: {type: integer, minimum: 0, maximum: 8192}
             graphics_session_budget_mib: {type: integer, minimum: 1}
             graphics_server_budget_mib: {type: integer, minimum: 1}
             graphics_texture_budget_mib: {type: integer, minimum: 1}

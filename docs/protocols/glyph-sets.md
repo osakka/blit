@@ -607,7 +607,10 @@ register (its §4), and says nothing else puts glyphs there.
   never gives a codepoint to another set or name; U+101000-U+101FFF stays
   Blit's own set's room. They are terminal-local: a program caches them
   only keyed by set id, set version and terminal identity (section 5),
-  and an installed set's version changes whenever its codepoints do.
+  and an installed set's version changes whenever its codepoints do. A
+  set may be installed for one user only; a session of another user sees
+  its codepoints as never allocated, and each user's copy of a set has
+  codepoints of its own.
 
 ## 10. Conformance
 

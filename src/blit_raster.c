@@ -1810,10 +1810,19 @@ static int cache_store(BlitRaster *raster, RasterEntry *made, BlitRasterGlyph *g
 }
 
 static int raster_get_bold_key(BlitRaster *raster, const BlitCellCluster *lookup,
-                               BlitRasterIconPen pen, BlitRasterGlyph *glyph);
+                               BlitRasterIconPen pen, const BlitGlyphView *view,
+                               BlitRasterGlyph *glyph);
 
+/* ADR 0245 section 1: an installed codepoint a cell's view does not hold
+   is drawn as an uncovered codepoint is -- the same pixels as one never
+   allocated -- and cached under its own key, so neither picture is ever
+   served from the other's entry. Above the pen's and bold's bits. */
+#define RASTER_HIDDEN_BIT (1U << 24)
+
+/* HIDDEN: an installed codepoint outside the cell's view (raster_get_key
+   asks, before the cache). */
 static int raster_get_drawn(BlitRaster *raster, const BlitCellCluster *lookup,
-                            BlitRasterIconPen pen, BlitRasterGlyph *glyph)
+                            BlitRasterIconPen pen, int hidden, BlitRasterGlyph *glyph)
 {
     RasterEntry next;
     BlitCellCluster pen_key;
@@ -1841,9 +1850,10 @@ static int raster_get_drawn(BlitRaster *raster, const BlitCellCluster *lookup,
     if (raster->pixel && key->length == 1 && !blit_icon &&
         blit_font_has_glyph(&raster->fallback, scalar))
         return 0;
-    if (icon_pen != BLIT_RASTER_ICON_COLOUR) {
+    if (icon_pen != BLIT_RASTER_ICON_COLOUR || hidden) {
         pen_key = *lookup;
         pen_key.scalars[0] |= (uint32_t)icon_pen << RASTER_PEN_SHIFT;
+        if (hidden) pen_key.scalars[0] |= RASTER_HIDDEN_BIT;
         key = &pen_key;
     }
     if (cache_hit(raster, key, glyph)) return 1;
@@ -1903,10 +1913,11 @@ static int raster_get_drawn(BlitRaster *raster, const BlitCellCluster *lookup,
         result = draw_blit_icon(raster, scalar, icon_pen, &next);
     else if (key->length == 1 && installed_block(scalar)) {
         /* ADR 0245: an installed set's glyph, by the store's remap table,
-           fitted as a Nerd icon is; any other codepoint here is uncovered. */
+           fitted as a Nerd icon is; any other codepoint here is uncovered,
+           and so is one outside the cell's view. */
         void *face = NULL;
         unsigned index = 0;
-        if (raster_installed_lookup && raster_installed_lookup(scalar, &face, &index))
+        if (!hidden && raster_installed_lookup && raster_installed_lookup(scalar, &face, &index))
             result = draw_fitted_glyph(raster, (FT_Face)face, FIT_ICON, index, index, &next, 0);
     }
     else if (next.glyph.format == BLIT_RASTER_RGBA_PREMULTIPLIED && !outline_colour)
@@ -1977,27 +1988,29 @@ static void raster_installed_check(BlitRaster *raster)
    old range (U+100000-U+100494) is drawn as its new codepoint, old + 0x1000,
    and shares its cache entry (blit_icon_codepoints.h, the transition). */
 static int raster_get_key(BlitRaster *raster, const BlitCellCluster *lookup,
-                          BlitRasterIconPen pen, BlitRasterGlyph *glyph)
+                          BlitRasterIconPen pen, const BlitGlyphView *view, BlitRasterGlyph *glyph)
 {
     BlitCellCluster moved;
     uint32_t scalar = blit_icon_scalar(lookup->scalars[0]);
+    /* ADR 0245: the view, before the cache. */
+    int hidden = installed_block(scalar) && !blit_font_installed_visible(view, scalar);
     raster_installed_check(raster);
-    if (scalar == lookup->scalars[0]) return raster_get_drawn(raster, lookup, pen, glyph);
+    if (scalar == lookup->scalars[0]) return raster_get_drawn(raster, lookup, pen, hidden, glyph);
     moved = *lookup;
     moved.scalars[0] = scalar;
-    return raster_get_drawn(raster, &moved, pen, glyph);
+    return raster_get_drawn(raster, &moved, pen, hidden, glyph);
 }
 
-int blit_raster_get_cluster_styled(BlitRaster *raster, const BlitCellCluster *cluster,
-                                   int bold, BlitRasterGlyph *glyph)
+int blit_raster_get_cluster_view(BlitRaster *raster, const BlitCellCluster *cluster,
+                                 int bold, const BlitGlyphView *view, BlitRasterGlyph *glyph)
 {
     BlitCellCluster key;
     if (!raster || !glyph || !cluster || !cluster->length ||
         cluster->length > BLIT_CLUSTER_MAX_SCALARS ||
         !blit_cell_cluster_init(&key, cluster->scalars[0], cluster->scalars + 1,
                                 cluster->length - 1, cluster->columns)) return 0;
-    return bold ? raster_get_bold_key(raster, &key, BLIT_RASTER_ICON_COLOUR, glyph) :
-        raster_get_key(raster, &key, BLIT_RASTER_ICON_COLOUR, glyph);
+    return bold ? raster_get_bold_key(raster, &key, BLIT_RASTER_ICON_COLOUR, view, glyph) :
+        raster_get_key(raster, &key, BLIT_RASTER_ICON_COLOUR, view, glyph);
 }
 
 int blit_raster_get_cluster(BlitRaster *raster, const BlitCellCluster *cluster,
@@ -2008,7 +2021,7 @@ int blit_raster_get_cluster(BlitRaster *raster, const BlitCellCluster *cluster,
         cluster->length > BLIT_CLUSTER_MAX_SCALARS ||
         !blit_cell_cluster_init(&key, cluster->scalars[0], cluster->scalars + 1,
                                 cluster->length - 1, cluster->columns)) return 0;
-    return raster_get_key(raster, &key, BLIT_RASTER_ICON_COLOUR, glyph);
+    return raster_get_key(raster, &key, BLIT_RASTER_ICON_COLOUR, NULL, glyph);
 }
 
 /* ADR 0211: one pen's plane of a Slate glyph -- WR_FG, WR_LINE or WR_MIX --
@@ -2076,12 +2089,15 @@ static int bold_needs_room(const BlitRaster *raster, const BlitCellCluster *key,
 }
 
 static int raster_get_bold_key(BlitRaster *raster, const BlitCellCluster *lookup,
-                               BlitRasterIconPen pen, BlitRasterGlyph *glyph)
+                               BlitRasterIconPen pen, const BlitGlyphView *view,
+                               BlitRasterGlyph *glyph)
 {
     BlitRasterGlyph regular;
     RasterEntry made;
     int x, y, narrow;
-    if (!raster_get_key(raster, lookup, pen, &regular)) return 0;
+    /* An installed codepoint never needs room (bold_needs_room), so the
+       bold key below is never one whose view would matter. */
+    if (!raster_get_key(raster, lookup, pen, view, &regular)) return 0;
     if (!bold_needs_room(raster, lookup, &regular)) { *glyph = regular; return 1; }
     memset(&made, 0, sizeof(made));
     made.key = *lookup;
@@ -2108,23 +2124,27 @@ static int raster_get_bold_key(BlitRaster *raster, const BlitCellCluster *lookup
     return cache_store(raster, &made, glyph);
 }
 
-int blit_raster_get_styled(BlitRaster *raster, uint32_t scalar, int columns,
-                           BlitRasterIconPen pen, int bold, BlitRasterGlyph *glyph)
+int blit_raster_get_view(BlitRaster *raster, uint32_t scalar, int columns,
+                         BlitRasterIconPen pen, int bold, const BlitGlyphView *view,
+                         BlitRasterGlyph *glyph)
 {
     BlitCellCluster key;
     if (!raster || !glyph || pen < BLIT_RASTER_ICON_COLOUR || pen > BLIT_RASTER_ICON_WHITE ||
         !blit_cell_cluster_init(&key, scalar, NULL, 0, columns)) return 0;
-    return bold ? raster_get_bold_key(raster, &key, pen, glyph) :
-        raster_get_key(raster, &key, pen, glyph);
+    return bold ? raster_get_bold_key(raster, &key, pen, view, glyph) :
+        raster_get_key(raster, &key, pen, view, glyph);
+}
+
+int blit_raster_get_styled(BlitRaster *raster, uint32_t scalar, int columns,
+                           BlitRasterIconPen pen, int bold, BlitRasterGlyph *glyph)
+{
+    return blit_raster_get_view(raster, scalar, columns, pen, bold, NULL, glyph);
 }
 
 int blit_raster_get(BlitRaster *raster, uint32_t scalar, int columns,
                     BlitRasterIconPen pen, BlitRasterGlyph *glyph)
 {
-    BlitCellCluster key;
-    if (!raster || !glyph || pen < BLIT_RASTER_ICON_COLOUR || pen > BLIT_RASTER_ICON_WHITE ||
-        !blit_cell_cluster_init(&key, scalar, NULL, 0, columns)) return 0;
-    return raster_get_key(raster, &key, pen, glyph);
+    return blit_raster_get_view(raster, scalar, columns, pen, 0, NULL, glyph);
 }
 
 size_t blit_raster_cached_bytes(const BlitRaster *raster)
@@ -2146,16 +2166,16 @@ unsigned long blit_raster_render_count(const BlitRaster *raster)
 { return raster ? raster->renders : 0; }
 
 static int attached_get(void *state, uint32_t scalar, int columns, int pen, int bold,
-                         BlitRasterGlyph *glyph)
-{ return blit_raster_get_styled((BlitRaster *)state, scalar, columns, (BlitRasterIconPen)pen, bold, glyph); }
+                        const BlitGlyphView *view, BlitRasterGlyph *glyph)
+{ return blit_raster_get_view((BlitRaster *)state, scalar, columns, (BlitRasterIconPen)pen, bold, view, glyph); }
 static int attached_plane_get(void *state, uint32_t scalar, int plane,
                               BlitRasterGlyph *glyph)
 { return blit_raster_get_window_plane((BlitRaster *)state, scalar, plane, glyph); }
 static void attached_free(void *state)
 { blit_raster_close((BlitRaster *)state); }
 static int attached_cluster_get(void *state, const BlitCellCluster *key, int bold,
-                                 BlitRasterGlyph *glyph)
-{ return blit_raster_get_cluster_styled((BlitRaster *)state, key, bold, glyph); }
+                                const BlitGlyphView *view, BlitRasterGlyph *glyph)
+{ return blit_raster_get_cluster_view((BlitRaster *)state, key, bold, view, glyph); }
 static int attached_word_get(void *state, const struct BlitCellWord *word, int index, int bold,
                              BlitRasterGlyph *glyph, unsigned long long *serial)
 { return blit_raster_get_word((BlitRaster *)state, word, index, bold, glyph, serial); }
@@ -2187,7 +2207,7 @@ void blit_raster_attach(BlitFont *font, BlitRaster *raster)
    the Arabic word path), through the same calls, so the stack's order is
    only ever the one in raster_get_drawn. */
 int blit_raster_cell_covers(const BlitFont *font, const BlitFont *wide,
-                            uint32_t scalar, int columns)
+                            uint32_t scalar, int columns, const BlitGlyphView *view)
 {
     BlitRasterGlyph glyph;
     BlitCellCluster cell;
@@ -2212,7 +2232,7 @@ int blit_raster_cell_covers(const BlitFont *font, const BlitFont *wide,
     /* A glyph the stack lacks is the PSF's: its own when it has one, its
        replacement otherwise. */
     if (font->raster_get && font->raster_blend &&
-        font->raster_get(font->raster_state, scalar, columns, 0, 0, &glyph) &&
+        font->raster_get(font->raster_state, scalar, columns, 0, 0, view, &glyph) &&
         !glyph.fallback) return 1;
     return blit_font_has_glyph(font, scalar);
 }

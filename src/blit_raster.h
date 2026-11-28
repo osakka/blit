@@ -103,6 +103,12 @@ int blit_raster_get(BlitRaster *raster, uint32_t scalar, int columns,
    shape. bold 0 is blit_raster_get. */
 int blit_raster_get_styled(BlitRaster *raster, uint32_t scalar, int columns,
                            BlitRasterIconPen pen, int bold, BlitRasterGlyph *glyph);
+/* ADR 0245: as blit_raster_get_styled, in a view (NULL: the system view):
+   an installed codepoint outside it is drawn as an uncovered one is. The
+   lookups without a view are the system view's. */
+int blit_raster_get_view(BlitRaster *raster, uint32_t scalar, int columns,
+                         BlitRasterIconPen pen, int bold, const BlitGlyphView *view,
+                         BlitRasterGlyph *glyph);
 /* ADR 0211, 0212: a pen-drawn glyph's plane for one pen (1 FG, 2 LINE, 3 MIX,
    as blit_window_glyphs.h numbers them), coverage, one cell: a Slate window
    glyph, or a Slate or capsule control. */
@@ -113,8 +119,8 @@ int blit_raster_get_window_plane(BlitRaster *raster, uint32_t scalar, int plane,
    terminal input or choose a cluster's column allocation. */
 int blit_raster_get_cluster(BlitRaster *raster, const BlitCellCluster *cluster,
                             BlitRasterGlyph *glyph);
-int blit_raster_get_cluster_styled(BlitRaster *raster, const BlitCellCluster *cluster,
-                                   int bold, BlitRasterGlyph *glyph);
+int blit_raster_get_cluster_view(BlitRaster *raster, const BlitCellCluster *cluster,
+                                 int bold, const BlitGlyphView *view, BlitRasterGlyph *glyph);
 size_t blit_raster_cached_bytes(const BlitRaster *raster);
 unsigned long blit_raster_render_count(const BlitRaster *raster);
 /* The glyph cache's hits and misses since the raster was made. */
@@ -126,9 +132,11 @@ void blit_raster_attach(BlitFont *font, BlitRaster *raster);
    wide, regular face and colour pen, draws a glyph of its own -- from the
    wide PSF, the Arabic word face, the raster's stack or the PSF -- and 0
    when it would draw the PSF's replacement, or nothing (a format character).
-   It asks the attached raster, so it may draw and cache the glyph. */
+   It asks the attached raster, so it may draw and cache the glyph. In
+   VIEW (ADR 0245; NULL: the system view): an installed codepoint outside
+   it is uncovered. */
 int blit_raster_cell_covers(const BlitFont *font, const BlitFont *wide,
-                            uint32_t scalar, int columns);
+                            uint32_t scalar, int columns, const BlitGlyphView *view);
 /* RGB destination, integer premultiplied source-over. Only coverage masks
    receive foreground tint. The same compositor is usable by every backend. */
 uint32_t blit_raster_blend(const BlitRasterGlyph *glyph, int x, int y,

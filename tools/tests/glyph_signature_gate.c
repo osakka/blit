@@ -242,7 +242,7 @@ static void swapped(const char *font, const char *other_font, const char *names)
     }
     snprintf(gate_swap_target, sizeof(gate_swap_target), "%s/font", upload);
     snprintf(gate_swap_with, sizeof(gate_swap_with), "%s", other_font);
-    ok = ok && blit_glyph_store_import("x-gate", upload, &up, &r, &allocated);
+    ok = ok && blit_glyph_store_import(BLIT_GLYPH_SYSTEM_UID, "x-gate", upload, &up, &r, &allocated);
     if (!ok) fprintf(stderr, "GLYPH_SIGNATURE_FAIL import: %d %s %s\n", r.status, r.code ? r.code : "", r.detail);
     check(ok && gate_swaps == 1, "the import passes with the staged font replaced after its hash");
     stored = slurp((snprintf(path, sizeof(path), "%s/system/x-gate/font", store), path), &stored_length);

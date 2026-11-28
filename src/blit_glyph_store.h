@@ -1,7 +1,7 @@
 #ifndef BLIT_GLYPH_STORE_H
 #define BLIT_GLYPH_STORE_H
 
-/* ADR 0245 phase 2a: installed glyph sets, system scope.
+/* ADR 0245 phases 2a and 2b: installed glyph sets, system and user scope.
 
    The store (/var/lib/blit/glyphs; BLIT_GLYPH_STORE for gates only) is a
    directory of root's, 0700, used only when it and every directory above
@@ -12,6 +12,7 @@
 
        ledger              the codepoint ledger, appended and fsynced
        system/<set>/       a set: its parts as verified, and record.json
+       users/<uid>/<set>/  a set installed for one uid (2b), the same
        staging/            uploads and sets being built; emptied at start
 
    The ledger maps (scope, set, name) to a codepoint in U+102000-U+10FFFD,
@@ -30,7 +31,7 @@
    parsed or FreeType sees the font, and FreeType is handed the same bytes
    (FT_New_Memory_Face), which the set keeps. The parts are then written
    from memory into a new directory in staging, the ledger record is made
-   durable, and the directory is renamed into system/. A failure removes
+   durable, and the directory is renamed into system/ or users/<uid>/. A failure removes
    the staging copy and changes nothing. All of that runs on a worker
    thread of the server's (blit_glyph_import_prepare, Gitea #216); the
    loop only swaps the result in (blit_glyph_import_commit). At every start each stored set is
@@ -38,8 +39,16 @@
    signed. The administrator's own unsigned set (origin own, HTTP and
    system only) is checked at start against the hashes recorded at import.
 
-   Not here yet: user scope and views (2b), the frame socket's GLYPHS and
-   the system-directory rescan (2c). */
+   Views (2b, section 1): a set of a uid's scope is drawn and looked up only
+   in that uid's sessions; the system's in every one. The ledger is global,
+   so a codepoint names one scope's glyph wherever it is drawn, and the
+   remap table says whose it is (blit_glyph_store_visible): the renderers
+   ask before any cache. A user set whose id a system set has shadows it in
+   its uid's view only. Into a user scope the API takes signed sets only;
+   the administrator's own unsigned set is system's (section 6).
+
+   Not here yet: the frame socket's GLYPHS and the system-directory rescan
+   (2c). */
 
 #include <dirent.h>
 #include <errno.h>
@@ -74,7 +83,14 @@
 #define BLIT_GLYPH_LEDGER_LAST 0x10fffdu
 #define BLIT_GLYPH_LEDGER_SIZE (BLIT_GLYPH_LEDGER_LAST - BLIT_GLYPH_LEDGER_FIRST + 1u)
 #define BLIT_GLYPH_SYSTEM_QUOTA 24574u
-#define BLIT_GLYPH_USER_QUOTA 8192u
+#define BLIT_GLYPH_USER_QUOTA 8192u        /* glyph_user_quota's default and most */
+/* What every user scope together may allocate: the block less the
+   system's share, first come, first served (section 3). */
+#define BLIT_GLYPH_USERS_SHARE (BLIT_GLYPH_LEDGER_SIZE - BLIT_GLYPH_SYSTEM_QUOTA)
+#define BLIT_GLYPH_USER_BYTES_MAX (64ull << 20)
+#define BLIT_GLYPH_UID_MAX 4294967294UL   /* (uid_t)-1 is no uid */
+/* A set's scope as a uid: the system's is this. */
+#define BLIT_GLYPH_SYSTEM_UID (-1L)
 #define BLIT_GLYPH_SETS_PER_SCOPE 64
 #define BLIT_GLYPH_SETS_MAX 1024
 #define BLIT_GLYPH_SET_GLYPHS_MAX 8192
@@ -424,7 +440,7 @@ typedef struct {
     char *pool;
     size_t pool_used, pool_capacity;
     uint32_t next;              /* the next codepoint to allocate */
-    size_t allocated, system_allocated;
+    size_t allocated, system_allocated, users_allocated;
     off_t size;                 /* the file's durable length; 0: no file yet */
 } GlyphLedger;
 
@@ -484,8 +500,42 @@ static int glyph_ledger_add(GlyphLedger *l, uint32_t codepoint, const char *scop
         l->next = codepoint + 1;
         ++l->allocated;
         if (scope_n == 6 && memcmp(scope, "system", 6) == 0) ++l->system_allocated;
+        else ++l->users_allocated;
     }
     return 1;
+}
+
+/* How many codepoints SCOPE has been allocated in the ledger's life
+   (a uid's quota counts its uninstalled sets' too: they keep them). */
+static size_t glyph_ledger_scope_allocated(const GlyphLedger *l, const char *scope)
+{
+    size_t i, n = 0;
+    for (i = 0; i < l->count; ++i)
+        if (l->entries[i].codepoint && strcmp(l->pool + l->entries[i].scope, scope) == 0) ++n;
+    return n;
+}
+
+/* A uid as an address names it (users/{uid}, a directory in users/):
+   decimal, no leading zero, at most BLIT_GLYPH_UID_MAX. */
+static int blit_glyph_uid_parse(const char *s, size_t n, long *uid)
+{
+    unsigned long value = 0;
+    size_t i;
+    if (n == 0 || n > 10 || (s[0] == '0' && n > 1)) return 0;
+    for (i = 0; i < n; ++i) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        value = value * 10 + (unsigned long)(s[i] - '0');
+    }
+    if (value > BLIT_GLYPH_UID_MAX) return 0;
+    *uid = (long)value;
+    return 1;
+}
+
+/* The ledger's name for a uid's scope (system for BLIT_GLYPH_SYSTEM_UID). */
+static void glyph_scope_name(long uid, char *out, size_t capacity)
+{
+    if (uid < 0) snprintf(out, capacity, "system");
+    else snprintf(out, capacity, "user-%ld", uid);
 }
 
 /* The entries of one scope and set, allocations and retirements, as
@@ -741,7 +791,8 @@ static int glyph_ledger_append(GlyphLedger *l, const char *path, const char *dir
 
 typedef struct {
     char id[BLIT_GLYPH_SET_ID_MAX + 1];
-    char scope[16];             /* system (user-<uid> is phase 2b's) */
+    char scope[16];             /* system, or user-<uid> */
+    long uid;                   /* BLIT_GLYPH_SYSTEM_UID, or the user scope's uid */
     int signed_set;             /* origin catalogue: signed; 0: own */
     char via[8];                /* http (frame and dir are 2c's) */
     int loaded;                 /* 1 loaded, 0 refused */
@@ -764,6 +815,7 @@ typedef struct {
     uint32_t codepoint;
     FT_Face face;
     FT_UInt glyph;
+    long uid;                   /* whose: BLIT_GLYPH_SYSTEM_UID, or a uid (the view) */
 } BlitGlyphRemap;
 
 typedef struct {
@@ -808,6 +860,18 @@ static void glyph_installed_free(BlitGlyphInstalled *set)
 static void glyph_path(char *out, size_t capacity, const char *a, const char *b, const char *c)
 {
     snprintf(out, capacity, "%s%s%s%s%s", a, b ? "/" : "", b ? b : "", c ? "/" : "", c ? c : "");
+}
+
+/* A scope's directory: system, or users/<uid>. */
+static void glyph_scope_directory(const char *root, long uid, char *out, size_t capacity)
+{
+    char number[24];
+    if (uid < 0) {
+        glyph_path(out, capacity, root, "system", NULL);
+        return;
+    }
+    snprintf(number, sizeof(number), "%ld", uid);
+    glyph_path(out, capacity, root, "users", number);
 }
 
 /* Is every directory from / down to PATH one of root's (or the server's
@@ -1164,9 +1228,11 @@ static char *glyph_record_json(const BlitGlyphInstalled *set, size_t *length)
                   "\"retired_names\":[", set->id, set->id, set->version);
     for (i = 0; i < set->retired_count && used < capacity; ++i)
         RECORD_APPEND("%s\"%s\"", i ? "," : "", set->retired[i]);
-    RECORD_APPEND("],\"install\":{\"scope\":\"%s\",\"origin\":\"%s\",\"via\":\"%s\",\"verified\":%s,"
+    RECORD_APPEND("],\"install\":{\"scope\":\"%s\",", set->uid < 0 ? "system" : "user");
+    if (set->uid >= 0) RECORD_APPEND("\"uid\":%ld,", set->uid);
+    RECORD_APPEND("\"origin\":\"%s\",\"via\":\"%s\",\"verified\":%s,"
                   "\"release\":\"%s\",\"licence\":\"%s\",\"glyphs\":%lu,\"bytes\":%lu,\"installed\":%lld},"
-                  "\"parts\":{", set->scope, set->signed_set ? "catalogue" : "own", set->via,
+                  "\"parts\":{", set->signed_set ? "catalogue" : "own", set->via,
                   set->signed_set ? "true" : "false", set->names.release, set->names.licence,
                   (unsigned long)set->names.glyphs, (unsigned long)set->bytes, set->installed);
     for (p = 0, i = 0; p < BLIT_GLYPH_PART_COUNT; ++p)
@@ -1273,7 +1339,7 @@ static int glyph_store_build(BlitGlyphInstalled **sets, int count, BlitGlyphSets
         BlitGlyphInstalled *set = sets[s];
         int index;
         if (!set->loaded) continue;
-        index = blit_glyph_table_add_set(g, set->id, set->version, set->id, s);
+        index = blit_glyph_table_add_set(g, set->id, set->version, set->id, s, set->uid >= 0, set->uid);
         if (index < 0) break;
         for (i = 0; i < set->names.count; ++i) {
             const GlyphStoreName *name = &set->names.names[i];
@@ -1289,6 +1355,7 @@ static int glyph_store_build(BlitGlyphInstalled **sets, int count, BlitGlyphSets
                 remap[remap_count].codepoint = set->codepoints[i];
                 remap[remap_count].face = set->face;
                 remap[remap_count].glyph = set->glyphs[i];
+                remap[remap_count].uid = set->uid;
                 ++remap_count;
             }
         }
@@ -1327,23 +1394,42 @@ static int blit_glyph_store_rebuild(BlitGlyphStore *st)
     return 1;
 }
 
-/* The raster's lookup (src/blit_raster.c): the face and glyph an
-   installed codepoint draws, by binary search; 0 when none does. */
-static int blit_glyph_store_lookup(uint32_t codepoint, void **face, unsigned *glyph)
+static const BlitGlyphRemap *glyph_remap_find(uint32_t codepoint)
 {
     const BlitGlyphStore *st = &blit_glyph_store;
     size_t low = 0, high = st->remap_count;
     while (low < high) {
         size_t mid = low + (high - low) / 2;
-        if (st->remap[mid].codepoint == codepoint) {
-            *face = st->remap[mid].face;
-            *glyph = st->remap[mid].glyph;
-            return 1;
-        }
+        if (st->remap[mid].codepoint == codepoint) return &st->remap[mid];
         if (st->remap[mid].codepoint < codepoint) low = mid + 1;
         else high = mid;
     }
-    return 0;
+    return NULL;
+}
+
+/* The raster's lookup (src/blit_raster.c): the face and glyph an
+   installed codepoint draws, by binary search; 0 when none does. The
+   raster asks only for a codepoint the cell's view holds
+   (blit_glyph_store_visible, asked first). */
+static int blit_glyph_store_lookup(uint32_t codepoint, void **face, unsigned *glyph)
+{
+    const BlitGlyphRemap *entry = glyph_remap_find(codepoint);
+    if (!entry) return 0;
+    *face = entry->face;
+    *glyph = entry->glyph;
+    return 1;
+}
+
+/* Section 1: may a cell in VIEW (NULL: the system view) draw CODEPOINT?
+   0 only for a codepoint a loaded set of another uid's scope draws; a
+   system set's are every view's (shadowing is a matter of names: a cell
+   already showing a system glyph keeps showing it). blit_font's hook. */
+static int blit_glyph_store_visible(const BlitGlyphView *view, uint32_t codepoint)
+{
+    const BlitGlyphRemap *entry;
+    if (codepoint < BLIT_GLYPH_LEDGER_FIRST || codepoint > BLIT_GLYPH_LEDGER_LAST) return 1;
+    entry = glyph_remap_find(codepoint);
+    return !entry || entry->uid < 0 || (view && view->uid == entry->uid);
 }
 
 static BlitGlyphInstalled *blit_glyph_store_find(const char *scope, const char *id, size_t n)
@@ -1359,7 +1445,7 @@ static BlitGlyphInstalled *blit_glyph_store_find(const char *scope, const char *
 
 /* A stored set, verified again from its files (section 6): loaded, or
    refused with its reason. */
-static BlitGlyphInstalled *glyph_store_load_set(BlitGlyphStore *st, const char *id)
+static BlitGlyphInstalled *glyph_store_load_set(BlitGlyphStore *st, long uid, const char *id)
 {
     BlitGlyphInstalled *set = calloc(1, sizeof(*set));
     unsigned char *parts[BLIT_GLYPH_PART_COUNT] = {0}, *record = NULL;
@@ -1370,9 +1456,11 @@ static BlitGlyphInstalled *glyph_store_load_set(BlitGlyphStore *st, const char *
     if (!set) return NULL;
     memset(&r, 0, sizeof(r));
     snprintf(set->id, sizeof(set->id), "%s", id);
-    snprintf(set->scope, sizeof(set->scope), "system");
+    set->uid = uid;
+    glyph_scope_name(uid, set->scope, sizeof(set->scope));
     snprintf(set->via, sizeof(set->via), "http");
-    glyph_path(directory, sizeof(directory), st->root, "system", id);
+    glyph_scope_directory(st->root, uid, path, sizeof(path));
+    glyph_path(directory, sizeof(directory), path, id, NULL);
     glyph_path(path, sizeof(path), directory, "record.json", NULL);
     record = glyph_read_part(path, BLIT_GLYPH_RECORD_MAX, &record_length, &missing);
     if (!record || !glyph_record_read((const char *)record, record_length, &set->signed_set, set->via,
@@ -1477,6 +1565,30 @@ static void glyph_store_repair(BlitGlyphStore *st)
     }
 }
 
+/* At start: the sets stored in one scope's directory, each verified again. */
+static void glyph_store_load_scope(BlitGlyphStore *st, long uid, const char *path)
+{
+    DIR *listing = opendir(path);
+    struct dirent *entry;
+    if (!listing) return;
+    while ((entry = readdir(listing)) != NULL && st->count < BLIT_GLYPH_SETS_MAX) {
+        BlitGlyphInstalled *set, **grown;
+        if (entry->d_name[0] == '.' ||
+            !blit_glyph_installed_id_valid(entry->d_name, strlen(entry->d_name)))
+            continue;
+        set = glyph_store_load_set(st, uid, entry->d_name);
+        if (!set) continue;
+        grown = realloc(st->sets, (size_t)(st->count + 1) * sizeof(*grown));
+        if (!grown) {
+            glyph_installed_free(set);
+            continue;
+        }
+        st->sets = grown;
+        st->sets[st->count++] = set;
+    }
+    closedir(listing);
+}
+
 /* At start: the store's checks, the ledger, every stored set verified
    again, and the table. A store that is absent or fails a check is not
    used (the shipped sets are still served); the reason is kept for the
@@ -1510,6 +1622,11 @@ static int blit_glyph_store_open(void)
         snprintf(st->reason, sizeof(st->reason), "%s is not a private directory", path);
         return 0;
     }
+    glyph_path(path, sizeof(path), st->root, "users", NULL);
+    if (!glyph_private_directory(path)) {
+        snprintf(st->reason, sizeof(st->reason), "%s is not a private directory", path);
+        return 0;
+    }
     glyph_path(path, sizeof(path), st->root, "staging", NULL);
     if (!glyph_private_directory(path)) {
         snprintf(st->reason, sizeof(st->reason), "%s is not a private directory", path);
@@ -1528,21 +1645,21 @@ static int blit_glyph_store_open(void)
     glyph_path(path, sizeof(path), st->root, "ledger", NULL);
     if (!glyph_ledger_load(&st->ledger, path, st->reason, sizeof(st->reason))) return 0;
     glyph_path(path, sizeof(path), st->root, "system", NULL);
+    glyph_store_load_scope(st, BLIT_GLYPH_SYSTEM_UID, path);
+    /* Each uid's sets (2b): users/<uid>, a private directory of the
+       store's; one that is not is skipped (its sets are not served). */
+    glyph_path(path, sizeof(path), st->root, "users", NULL);
     if ((listing = opendir(path)) != NULL) {
-        while ((entry = readdir(listing)) != NULL && st->count < BLIT_GLYPH_SETS_MAX) {
-            BlitGlyphInstalled *set, **grown;
-            if (entry->d_name[0] == '.' ||
-                !blit_glyph_installed_id_valid(entry->d_name, strlen(entry->d_name)))
+        while ((entry = readdir(listing)) != NULL) {
+            char scope_path[PATH_MAX];
+            long uid;
+            if (entry->d_name[0] == '.' || !blit_glyph_uid_parse(entry->d_name, strlen(entry->d_name), &uid))
                 continue;
-            set = glyph_store_load_set(st, entry->d_name);
-            if (!set) continue;
-            grown = realloc(st->sets, (size_t)(st->count + 1) * sizeof(*grown));
-            if (!grown) {
-                glyph_installed_free(set);
+            glyph_path(scope_path, sizeof(scope_path), path, entry->d_name, NULL);
+            if (lstat(scope_path, &status) < 0 || !S_ISDIR(status.st_mode) ||
+                status.st_uid != geteuid() || (status.st_mode & 077) != 0)
                 continue;
-            }
-            st->sets = grown;
-            st->sets[st->count++] = set;
+            glyph_store_load_scope(st, uid, scope_path);
         }
         closedir(listing);
     }
@@ -1612,6 +1729,8 @@ static int blit_glyph_store_stage(char *directory, size_t capacity)
 typedef struct {
     /* Set by blit_glyph_import_begin, on the loop. */
     char id[BLIT_GLYPH_SET_ID_MAX + 1];
+    long uid;                       /* BLIT_GLYPH_SYSTEM_UID, or the user scope's */
+    unsigned long user_quota;       /* glyph_user_quota when it began */
     char upload_directory[PATH_MAX];
     BlitGlyphUpload upload;
     struct timespec started;
@@ -1634,11 +1753,14 @@ typedef struct {
     long import_us, loop_us;
 } BlitGlyphImport;
 
-static void blit_glyph_import_begin(BlitGlyphImport *job, const char *id, const char *upload_directory,
-                                    const BlitGlyphUpload *upload)
+static void blit_glyph_import_begin(BlitGlyphImport *job, long uid, const char *id,
+                                    const char *upload_directory, const BlitGlyphUpload *upload,
+                                    unsigned long user_quota)
 {
     memset(job, 0, sizeof(*job));
     snprintf(job->id, sizeof(job->id), "%s", id);
+    job->uid = uid;
+    job->user_quota = user_quota;
     snprintf(job->upload_directory, sizeof(job->upload_directory), "%s", upload_directory);
     job->upload = *upload;
     job->ledger_size = blit_glyph_store.ledger.size;
@@ -1662,6 +1784,7 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     unsigned char *parts[BLIT_GLYPH_PART_COUNT] = {0};
     size_t lengths[BLIT_GLYPH_PART_COUNT] = {0}, *missing = NULL, missing_count = 0, i;
     char path[PATH_MAX], built[PATH_MAX], target[PATH_MAX], system_dir[PATH_MAX], ledger_path[PATH_MAX];
+    char scope_label[48];
     char *ledger_text = NULL, *record = NULL;
     size_t ledger_used = 0, ledger_capacity = 0, allocations_used = 0, record_length = 0;
     unsigned long long bytes = 0;
@@ -1675,9 +1798,20 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     if (!set) return glyph_fail(r, 500, "glyph_store_failed", "out of memory");
     job->set = set;
     snprintf(set->id, sizeof(set->id), "%s", id);
-    snprintf(set->scope, sizeof(set->scope), "system");
+    set->uid = job->uid;
+    glyph_scope_name(job->uid, set->scope, sizeof(set->scope));
+    if (job->uid < 0) snprintf(scope_label, sizeof(scope_label), "the system scope");
+    else snprintf(scope_label, sizeof(scope_label), "uid %ld's scope", job->uid);
     snprintf(set->via, sizeof(set->via), "http");
     set->signed_set = upload->present[BLIT_GLYPH_PART_MANIFEST] || upload->present[BLIT_GLYPH_PART_SIGNATURE];
+    /* Section 6: into a user scope only what Blit's key signed; the
+       administrator's own unsigned set is the system's. The server refuses
+       it from the headers already; this holds the store to it too. */
+    if (job->uid >= 0 && !set->signed_set) {
+        glyph_fail(r, 403, "glyph_scope", "an own (unsigned) set is the administrator's and installs into "
+                   "the system scope only; a user scope takes signed sets");
+        goto done;
+    }
     set->installed = (long long)time(NULL);
     for (p = 0; p < BLIT_GLYPH_PART_COUNT; ++p) {
         char transport[65];
@@ -1720,14 +1854,15 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     }
     job->missing = missing;
     if (!glyph_set_codepoints(&st->ledger, set, 1, missing, &missing_count, r)) goto done;
-    old = blit_glyph_store_find("system", id, strlen(id));
-    sets_in_scope = (int)glyph_scope_sets(st, "system", &bytes, id);
+    old = blit_glyph_store_find(set->scope, id, strlen(id));
+    sets_in_scope = (int)glyph_scope_sets(st, set->scope, &bytes, id);
     if (!old && (sets_in_scope >= BLIT_GLYPH_SETS_PER_SCOPE || st->count >= BLIT_GLYPH_SETS_MAX)) {
-        glyph_fail(r, 507, "glyph_store_full", "the system scope holds its 64 sets (1024 in all)");
+        glyph_fail(r, 507, "glyph_store_full", "%s holds its 64 sets (1024 in all)", scope_label);
         goto done;
     }
-    if (bytes + set->bytes > BLIT_GLYPH_SYSTEM_BYTES_MAX) {
-        glyph_fail(r, 507, "glyph_store_full", "the system scope's sets would be over 512 MiB");
+    if (bytes + set->bytes > (job->uid < 0 ? BLIT_GLYPH_SYSTEM_BYTES_MAX : BLIT_GLYPH_USER_BYTES_MAX)) {
+        glyph_fail(r, 507, "glyph_store_full", "%s's sets would be over %s", scope_label,
+                   job->uid < 0 ? "512 MiB" : "64 MiB");
         goto done;
     }
     if (missing_count > 0 &&
@@ -1736,18 +1871,37 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
                    (unsigned long)(BLIT_GLYPH_LEDGER_LAST + 1 - st->ledger.next), (unsigned long)missing_count);
         goto done;
     }
-    if (st->ledger.system_allocated + missing_count > BLIT_GLYPH_SYSTEM_QUOTA) {
+    if (job->uid < 0 && st->ledger.system_allocated + missing_count > BLIT_GLYPH_SYSTEM_QUOTA) {
         glyph_fail(r, 507, "glyph_quota_exhausted", "the system scope has %lu of its 24574 allocations left; "
                    "the set needs %lu", (unsigned long)(BLIT_GLYPH_SYSTEM_QUOTA - st->ledger.system_allocated),
                    (unsigned long)missing_count);
         goto done;
+    }
+    if (job->uid >= 0 && missing_count > 0) {
+        /* A uid's lifetime allocations, uninstalled sets' included; and
+           every user scope together within the users' share. */
+        size_t spent = glyph_ledger_scope_allocated(&st->ledger, set->scope);
+        if (spent + missing_count > job->user_quota) {
+            glyph_fail(r, 507, "glyph_quota_exhausted", "%s has %lu of its %lu lifetime allocations left; "
+                       "the set needs %lu", scope_label,
+                       (unsigned long)(spent < job->user_quota ? job->user_quota - spent : 0),
+                       job->user_quota, (unsigned long)missing_count);
+            goto done;
+        }
+        if (st->ledger.users_allocated + missing_count > BLIT_GLYPH_USERS_SHARE) {
+            glyph_fail(r, 507, "glyph_ledger_full", "the user scopes' share of the ledger has %lu codepoints "
+                       "left; the set needs %lu",
+                       (unsigned long)(BLIT_GLYPH_USERS_SHARE - st->ledger.users_allocated),
+                       (unsigned long)missing_count);
+            goto done;
+        }
     }
     /* The ledger lines: the new allocations, and the names this import
        drops retired (only a name the ledger has, or an alias of the set
        as it was). */
     ledger_capacity = (missing_count + 16) * (BLIT_GLYPH_NAME_MAX + 64);
     {
-        size_t count = 0, *selection = glyph_ledger_select(&st->ledger, "system", id, &count);
+        size_t count = 0, *selection = glyph_ledger_select(&st->ledger, set->scope, id, &count);
         uint32_t *order = malloc((set->names.count ? set->names.count : 1) * sizeof(*order));
         char **drop = NULL;
         size_t drops = 0;
@@ -1789,7 +1943,7 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
                 uint32_t codepoint = st->ledger.next + (uint32_t)i;
                 set->codepoints[missing[i]] = codepoint;
                 ledger_used += (size_t)snprintf(ledger_text + ledger_used, ledger_capacity - ledger_used,
-                                                "a %06lx system %s %s\n", (unsigned long)codepoint, id,
+                                                "a %06lx %s %s %s\n", (unsigned long)codepoint, set->scope, id,
                                                 glyph_names_text(&set->names, set->names.names[missing[i]].name));
             }
             allocations_used = ledger_used;
@@ -1797,7 +1951,7 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
             for (i = 0; i < drops; ++i) {
                 char **grown;
                 ledger_used += (size_t)snprintf(ledger_text + ledger_used, ledger_capacity - ledger_used,
-                                                "r system %s %s\n", id, drop[i]);
+                                                "r %s %s %s\n", set->scope, id, drop[i]);
                 grown = realloc(set->retired, (set->retired_count + 1) * sizeof(*grown));
                 if (grown) {
                     set->retired = grown;
@@ -1870,7 +2024,17 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
         }
         job->allocated_durable = 1;
     }
-    glyph_path(system_dir, sizeof(system_dir), st->root, "system", NULL);
+    /* The scope's directory: system/, or users/<uid>/, made the first time
+       a uid installs a set. */
+    glyph_scope_directory(st->root, job->uid, system_dir, sizeof(system_dir));
+    if (job->uid >= 0) {
+        if (!glyph_private_directory(system_dir)) {
+            glyph_fail(r, 500, "glyph_store_failed", "%s's directory could not be made", scope_label);
+            goto done;
+        }
+        glyph_path(path, sizeof(path), st->root, "users", NULL);
+        glyph_sync_directory(path);
+    }
     glyph_path(target, sizeof(target), system_dir, id, NULL);
     if (old) {
         int exchanged = syscall(SYS_renameat2, AT_FDCWD, built, AT_FDCWD, target, RENAME_EXCHANGE) == 0;
@@ -1945,16 +2109,16 @@ static int blit_glyph_import_commit(BlitGlyphImport *job)
     if (job->allocated_durable)
         for (i = 0; i < job->missing_count; ++i) {
             const char *name = glyph_names_text(&set->names, set->names.names[job->missing[i]].name);
-            glyph_ledger_add(&st->ledger, set->codepoints[job->missing[i]], "system", 6, job->id,
-                             strlen(job->id), name, strlen(name));
+            glyph_ledger_add(&st->ledger, set->codepoints[job->missing[i]], set->scope, strlen(set->scope),
+                             job->id, strlen(job->id), name, strlen(name));
         }
     /* The drops alone: the worker kept only names the ledger had not
        retired, and the set's earlier retirements are in it already, so no
        search of the ledger on the loop. */
     if (job->retired_durable)
         for (i = job->retired_before; i < set->retired_count; ++i)
-            glyph_ledger_add(&st->ledger, 0, "system", 6, job->id, strlen(job->id), set->retired[i],
-                             strlen(set->retired[i]));
+            glyph_ledger_add(&st->ledger, 0, set->scope, strlen(set->scope), job->id, strlen(job->id),
+                             set->retired[i], strlen(set->retired[i]));
     if (ok && !glyph_store_open_face(st, set)) {
         /* Installed on disk; it is served from the next start. */
         glyph_fail(r, 500, "glyph_store_failed", "the set is stored but its face could not be opened; "
@@ -1992,13 +2156,13 @@ static int blit_glyph_import_commit(BlitGlyphImport *job)
 
 /* Both halves in turn, where waiting is fine (glyph_signature_gate, and
    the server when no thread can be had). */
-static int blit_glyph_store_import(const char *id, const char *upload_directory,
+static int blit_glyph_store_import(long uid, const char *id, const char *upload_directory,
                                    const BlitGlyphUpload *upload, BlitGlyphResult *r,
                                    size_t *allocated_out)
 {
     BlitGlyphImport job;
     int ok;
-    blit_glyph_import_begin(&job, id, upload_directory, upload);
+    blit_glyph_import_begin(&job, uid, id, upload_directory, upload, BLIT_GLYPH_USER_QUOTA);
     blit_glyph_import_prepare(&job);
     ok = blit_glyph_import_commit(&job);
     *r = job.result;
@@ -2010,11 +2174,11 @@ static int blit_glyph_store_import(const char *id, const char *upload_directory,
    allocation. Refused while an import is under way, from its first byte
    to its answer: the store takes one change at a time, and the import's
    worker reads the installed sets (Gitea #216). */
-static int blit_glyph_store_remove(const char *id, BlitGlyphResult *r)
+static int blit_glyph_store_remove(long uid, const char *id, BlitGlyphResult *r)
 {
     BlitGlyphStore *st = &blit_glyph_store;
     BlitGlyphInstalled *set;
-    char target[PATH_MAX], aside[PATH_MAX], system_dir[PATH_MAX];
+    char target[PATH_MAX], aside[PATH_MAX], system_dir[PATH_MAX], scope[16];
     int s;
     memset(r, 0, sizeof(*r));
     if (!st->ready) return glyph_fail(r, 503, "glyph_store_unavailable", "the glyph store is not in use: %s", st->reason);
@@ -2022,9 +2186,13 @@ static int blit_glyph_store_remove(const char *id, BlitGlyphResult *r)
         return glyph_fail(r, 409, "glyph_import_active",
                           "a glyph set is being imported; the store takes one change at a time; "
                           "remove %s once the import has answered", id);
-    set = blit_glyph_store_find("system", id, strlen(id));
-    if (!set) return glyph_fail(r, 404, "glyph_set_not_installed", "%s is not installed in the system scope", id);
-    glyph_path(system_dir, sizeof(system_dir), st->root, "system", NULL);
+    glyph_scope_name(uid, scope, sizeof(scope));
+    set = blit_glyph_store_find(scope, id, strlen(id));
+    if (!set) {
+        if (uid < 0) return glyph_fail(r, 404, "glyph_set_not_installed", "%s is not installed in the system scope", id);
+        return glyph_fail(r, 404, "glyph_set_not_installed", "%s is not installed in uid %ld's scope", id, uid);
+    }
+    glyph_scope_directory(st->root, uid, system_dir, sizeof(system_dir));
     glyph_path(target, sizeof(target), system_dir, id, NULL);
     glyph_path(aside, sizeof(aside), st->root, "staging", "removed-XXXXXX");
     if (mkdtemp(aside) == NULL || rmdir(aside) < 0 || rename(target, aside) < 0)
