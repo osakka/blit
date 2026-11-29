@@ -1133,10 +1133,9 @@ static void draw_cell_glyphs(KmsOutput *output, const BlitFont *font,
                               int x, int y, int cw, int ch, uint32_t fg,
                               int lean, int bold, int pen, int face)
 {
-    /* Gitea #212: a cell in a selected face is the raster's to draw (the
-       face, or the stack where the face lacks the glyph), not the wide
-       PSF's. */
-    const BlitFont *glyph_font = face ? font : blit_font_cell_source(font, wide_font, cp);
+    /* Gitea #212: the wide PSF draws a wide cell's glyph only where the
+       cell's face (or, in face 0, the primary's raster) does not have it. */
+    const BlitFont *glyph_font = blit_font_cell_source(font, wide_font, cp, face);
     BlitCellCluster key;
     BlitRasterGlyph raster;
     unsigned i;

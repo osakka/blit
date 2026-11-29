@@ -157,10 +157,17 @@ static void run(const char *font_label, const char *outline, BlitKms *kms, KmsOu
         codepoints[2 * i] = codepoints[2 * i + 1] = pairs[i].cp;
         attributes[2 * i + 1] = FACE(pairs[i].face);
     }
-    /* Row 1: the arrow bold, in face 0 and in Noto Sans Math. */
+    /* Row 1: the arrow bold, in face 0 and in Noto Sans Math; then U+4E2D
+       as a wide cell (the wide PSF's under Terminus) in face 0 and in IBM
+       Plex Mono, which lacks it. */
     codepoints[COLS] = codepoints[COLS + 1] = 0x2192;
     attributes[COLS] = 1;
     attributes[COLS + 1] = 1 | FACE(FACE_MATH);
+    codepoints[COLS + 4] = codepoints[COLS + 6] = 0x4e2d;
+    attributes[COLS + 4] = KMS_ATTR_WIDE;
+    attributes[COLS + 5] = KMS_ATTR_CONTINUATION;
+    attributes[COLS + 6] = KMS_ATTR_WIDE | FACE(FACE_PLEX);
+    attributes[COLS + 7] = KMS_ATTR_CONTINUATION | FACE(FACE_PLEX);
     snprintf(label, sizeof(label), "%s: the pairs", font_label);
     compose(label, kms, out, &view);
     for (i = 0; i < PAIRS; ++i) {
@@ -184,6 +191,12 @@ static void run(const char *font_label, const char *outline, BlitKms *kms, KmsOu
             snprintf(label, sizeof(label), "%s: bold in Noto Sans Math is the primary's bold", font_label);
             fail(label);
         }
+        for (k = 0; k < CH; ++k)
+            if (memcmp(&reference[(CH + k) * W + 4 * CW], &reference[(CH + k) * W + 6 * CW],
+                       2 * CW * sizeof(uint32_t)) != 0) {
+                snprintf(label, sizeof(label), "%s: a wide cell the face lacks is not drawn as in face 0", font_label);
+                fail(label);
+            }
     }
 
     /* Order: the primary's 'A' alone; then on a fresh raster and atlas the
@@ -241,6 +254,6 @@ int main(void)
     run("Terminus (pixel)", NULL, &kms, out);
     run("Hack (outline)", "assets/fonts/text/Hack-Regular.ttf", &kms, out);
     printf("CELL_FACE_RENDER_PASS frames=%d fonts=terminus,hack faces=plex,fira,math scope=box,block,nerd "
-           "fallback=stack unknown=primary bold=own order=both cpu=gpu max_diff=%d\n", frames, max_diff);
+           "fallback=stack+wide unknown=primary bold=own order=both cpu=gpu max_diff=%d\n", frames, max_diff);
     return 0;
 }

@@ -2338,7 +2338,7 @@ int blit_raster_cell_covers(const BlitFont *font, const BlitFont *wide,
        §5.3 reports an emoji presentation selector asked alone as tofu). */
     if (invisible_format(scalar)) return 0;
     /* The wide PSF is chosen only for a glyph it has. */
-    if (blit_font_cell_source(font, columns == 2 ? wide : NULL, scalar) != font) return 1;
+    if (blit_font_cell_source(font, columns == 2 ? wide : NULL, scalar, 0) != font) return 1;
     if (font->raster_word_get && blit_cell_cluster_init(&cell, scalar, NULL, 0, columns)) {
         int kind = blit_cell_word_kind(&cell);
         if (kind != BLIT_WORD_NONE) {

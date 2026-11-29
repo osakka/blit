@@ -714,12 +714,13 @@ void blit_font_load(BlitFont *font)
    nothing. Choosing between the primary and the wide font needs the real
    answer (ADR 0062). */
 const BlitFont *blit_font_cell_source(const BlitFont *font,
-                                     const BlitFont *wide, uint32_t codepoint)
+                                     const BlitFont *wide, uint32_t codepoint, int face)
 {
     BlitRasterGlyph glyph;
     if (!wide || !blit_font_has_glyph(wide, codepoint)) return font;
+    /* Gitea #212: in the cell's face, which wins where it has the glyph. */
     if (font && font->raster_get &&
-        font->raster_get(font->raster_state, codepoint, 2, 0, 0, 0, NULL, &glyph) &&
+        font->raster_get(font->raster_state, codepoint, 2, 0, 0, face, NULL, &glyph) &&
         !glyph.fallback) return font;
     return wide;
 }
