@@ -9,6 +9,39 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-11-29: 0.3.140 glyph sets for one user (phase 2b)
+
+- **Glyph sets for one user (ADR 0245 phase 2b).** A signed set imported
+  for one uid (`/v1/fonts/glyphs/users/{uid}/{set}`, the administrator's
+  token) is drawn, looked up and answered by `q` only in the sessions that
+  run as that uid; elsewhere its codepoints draw what a never-allocated
+  codepoint draws, the view checked before the raster's cache and the GLES
+  atlas. Each scope's copy has codepoints of its own; a uid's set shadows a
+  system set of its id for that uid only; `session=` on the set routes;
+  `glyph_user_quota`; an unsigned set into a user scope is 403 before a
+  byte is staged. A user's own session importing for itself is 2c's.
+- **Hibr 0.99.560's desktop characters:** the coverage snapshot gained the
+  eight it draws (U+1F514, U+2263, U+2709, U+F001, U+F0C9, U+F0E0, U+F0F3,
+  U+F219); hibr_ui_glyphs_gate found them in the first release run.
+- **Found by the release suites:** glyph_install_gate's bad-uid upload sent
+  its body before `100 Continue`, and one run in about ten met a reset
+  before reading the 400. The gate now uploads as clients do; the server's
+  side (a refused request closed with its body unread) is #217.
+- **Gates:** `gates_all` 219/11, `gates_renderer` 93/1, `gates_renderer-gles`
+  70/0, all on 6c485745, the shipped commit, the suite lock held for the
+  suites only. New: glyph_view_render_gate (one codepoint for its owner
+  and not for another uid or the system view, both draw orders, CPU equal
+  to GPU; it fails with any one of its three checks taken out).
+- **Release environment (Debian 13):** built outside the lock;
+  update_pair_gate 16 cases and rollback_recovery_gate 12 cases passed;
+  the release was signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.139; verified, the
+  smoke check passed (2 displays up, the login screen up, frames advancing
+  19 -> 31), no rollback needed; the store in use there, `ledger.users`
+  reported.
+- **Published** to hibr-apt (771b2fc) under HOLD/done with hibr and
+  longwire.
+
 ## 2026-11-27: 0.3.139 installable glyph sets (phase 2a), popups, import off the loop
 
 - **Installable glyph sets, phase 2a (ADR 0245).** The root-owned store at
