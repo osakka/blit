@@ -904,10 +904,15 @@ Building 2b settled these points; none changes a decision.
   start a `users/<uid>` that is not a private directory of the server's is
   skipped and its sets not served. `record.json`'s `install` says `scope:
   user` and the `uid`.
-- **A session's view** is the uid its program runs as (the session's
-  `frame_uid`: `user`'s when started as another user, Blit's own
-  otherwise), carried by the session and by each KMS view the server hands
-  the compositor. Anything drawn outside a session's cells -- the HUD,
+- **A session's view** follows the rule a session's frames follow (ADR
+  0202, `frame_peer_allowed`), from one function (`session_glyph_view`),
+  asked each time: a login session's is its signed-in user's, and before a
+  sign-in the system view (the login screen sees no user's sets); any other
+  session's is the uid its program runs as (`user`'s when started as
+  another user, Blit's own otherwise). Each KMS view the server hands the
+  compositor carries it. (0.3.140 took every session's from the account it
+  was started as, so a login session drew in Blit's own uid's view after a
+  sign-in; fixed in 0.3.141, `login_identity_gate`.) Anything drawn outside a session's cells -- the HUD,
   window chrome, Blit's own text -- is drawn in the system view.
 - **The view before the cache.** The remap table carries each entry's
   scope's uid; the glyph store answers one question through

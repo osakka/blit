@@ -20,6 +20,11 @@ read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
   system set of its id for that uid only; `session=` on the set routes;
   `glyph_user_quota`; an unsigned set into a user scope is 403 before a
   byte is staged. A user's own session importing for itself is 2c's.
+  **Corrected after release:** 0.3.140 gives a login session (the desktop
+  a sign-in starts) the view of the account Blit runs as, not the signed-in
+  user's; no user set was installed anywhere, so nothing drew wrong. Fixed
+  in 0.3.141 (the view follows the frame channel's rule;
+  `login_identity_gate` signs a user in and checks it).
 - **Hibr 0.99.560's desktop characters:** the coverage snapshot gained the
   eight it draws (U+1F514, U+2263, U+2709, U+F001, U+F0C9, U+F0E0, U+F0F3,
   U+F219); hibr_ui_glyphs_gate found them in the first release run.

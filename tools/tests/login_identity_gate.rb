@@ -15,6 +15,7 @@ GATE_STATE = Dir.mktmpdir('blit-gate-state')
 at_exit { system('sudo', '-n', 'rm', '-rf', GATE_STATE, out: File::NULL, err: File::NULL) }
 require_relative 'gate_port'
 require_relative 'gate_server'
+require_relative 'glyph_store_fixture'
 
 ROOT = File.expand_path('../..', __dir__)
 BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server'))
@@ -55,6 +56,14 @@ Dir.mktmpdir('blit-login-identity') do |root|
   FileUtils.cp(File.join(ROOT,'tools/tests/fixtures/login_identity_target.hibr'),target)
   FileUtils.cp(File.join(ROOT,'hibr/blit-login-session.hibr'),hook)
   File.chmod(0755,target);File.chmod(0755,hook)
+  # ADR 0245 section 1: a login session's glyph view is its signed-in
+  # user's, by the rule its frames follow (frame_peer_allowed); before a
+  # sign-in, the system view (the login screen sees no user's sets).
+  glyph_keys=GlyphStoreFixture.keys(root)
+  glyph_set=->(name){GlyphStoreFixture.make_set(File.join(root,name),name:name,release:'1.0',
+    glyphs:GlyphStoreFixture.nerd_codes('fa',2),secret:glyph_keys[:secret],sign:glyph_keys[:sign])}
+  nobody_set=glyph_set.('x-nobody'); root_set=glyph_set.('x-root')
+  $glyph_views={}
   modes=%w[desktop shell root invalid oversized rights foreign waiting custom]
   modes.each do |mode|
     result=File.join(root,"#{mode}.result")
@@ -69,6 +78,20 @@ Dir.mktmpdir('blit-login-identity') do |root|
       'BLIT_GATE_IDENTITY_MODE'=>mode,'BLIT_GATE_TARGET'=>target,'BLIT_GATE_RESULT'=>result}
     env['BLIT_GATE_HOOK']=hook
     env['BLIT_LOGIN_SESSION_COMMAND']='/bin/false' if mode=='custom'
+    glyph_store=nil
+    if %w[desktop waiting].include?(mode)
+      # Root's own store, in a directory of root's under the sticky /tmp.
+      glyph_store=IO.popen(%w[sudo -n mktemp -d /tmp/blit-glyph-identity.XXXXXX],&:read).strip
+      at_exit { system('sudo','-n','rm','-rf',glyph_store,out:File::NULL,err:File::NULL) }
+      # The throwaway public key as root holds a release key: root's, in a
+      # directory no one else can write (the strict key check).
+      keys_dir=IO.popen(%w[sudo -n mktemp -d /tmp/blit-glyph-keys.XXXXXX],&:read).strip
+      at_exit { system('sudo','-n','rm','-rf',keys_dir,out:File::NULL,err:File::NULL) }
+      system('sudo','-n','install','-m','0644','-o','root','-g','root',
+             File.join(glyph_keys[:keys],'gate-1.pub'),keys_dir) or raise 'the gate key was not installed'
+      system('sudo','-n','chmod','0755',keys_dir) or raise 'chmod'
+      env['BLIT_GLYPH_STORE']=glyph_store; env['BLIT_GLYPH_KEYS_DIR']=keys_dir
+    end
     log=File.join(root,"#{mode}.log")
     $pid=spawn(*gate_sudo_argv(env,BINARY,PORT.to_s),out:log,err:log)
     login=until_ready{request('GET','/v1/login')}
@@ -83,6 +106,15 @@ Dir.mktmpdir('blit-login-identity') do |root|
       end
     end
     identity=login.fetch('identity')
+    if glyph_store
+      a,=GlyphStoreFixture.import(PORT,'identity-gate-admin','x-nobody',nobody_set,scope:'users/65534')
+      b,=GlyphStoreFixture.import(PORT,'identity-gate-admin','x-root',root_set,scope:'users/0')
+      check(a==201 && b==201,"glyph sets for uid 65534 and root imported (#{a}, #{b})")
+      seen=request('GET',"/v1/fonts/sets?session=#{login.dig('session','id')}")['sets'].map{|e|e['id']}
+      $glyph_views[mode]=seen.grep(/\Ax-/).sort
+      want=mode=='desktop' ? %w[x-nobody] : []
+      check($glyph_views[mode]==want,"#{mode}: the login session's glyph view is #{$glyph_views[mode]}, not #{want}")
+    end
     if expected=='verified'
       check(identity['uid']==65534 && identity['gid']==65534,'identity not the real dropped credentials')
       check(identity['session_kind']==mode && identity['sender_pid']>1,'selected kind or sender PID missing')
@@ -146,4 +178,5 @@ ensure
   Process.kill('TERM',hook_pid) rescue nil
   Process.wait(hook_pid) rescue nil
 end
-puts 'LOGIN_IDENTITY_PASS kinds=2 credentials=dropped rejection=5 custom=unchanged lifecycle=revoked timeout=bounded signedin=desktop_only'
+puts 'LOGIN_IDENTITY_PASS kinds=2 credentials=dropped rejection=5 custom=unchanged lifecycle=revoked timeout=bounded signedin=desktop_only ' \
+     "glyph_view=signed_in_user(#{$glyph_views['desktop']&.join(',')})+before_sign_in_system(#{$glyph_views['waiting']&.size})"

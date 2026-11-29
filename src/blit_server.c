@@ -1206,8 +1206,8 @@ typedef struct {
     char frame_token[40];
     uid_t frame_uid;
     /* ADR 0245 section 1: the installed glyph sets its cells may draw and
-       its lookups see -- the shipped and system sets and its uid's, the
-       account it runs as (frame_uid). */
+       its lookups see -- the shipped and system sets and one uid's. Its
+       uid, set by session_glyph_view, the one place that says whose. */
     BlitGlyphView glyph_view;
     unsigned int frame_deleted[BLIT_FRAME_DELETED];
     int frame_deleted_next;
@@ -2269,6 +2269,7 @@ static BlitSurface *find_surface_id(BlitRuntime *runtime,
                                     unsigned long long surface_id);
 static BlitSession *find_session_id(BlitRuntime *runtime,
                                     unsigned long long session_id);
+static const BlitGlyphView *session_glyph_view(BlitSession *session);
 static void destroy_session(BlitRuntime *runtime, BlitSession *session);
 static int output_animated(const BlitRuntime *runtime, int output_index);
 static int output_animation_hz(const BlitRuntime *runtime, int output_index,
@@ -13709,7 +13710,7 @@ static int glyph_covers(BlitRuntime *runtime, BlitSession *session,
     if (session->terminal_glyph_queries >= BLIT_GLYPH_QUERY_BUDGET) return -1;
     ++session->terminal_glyph_queries;
     return blit_raster_cell_covers(&runtime->font, &runtime->wide_font, cp,
-                                   width == 2 ? 2 : 1, &session->glyph_view);
+                                   width == 2 ? 2 : 1, session_glyph_view(session));
 }
 
 static void glyph_query(BlitRuntime *runtime, BlitSession *session,
@@ -16261,6 +16262,23 @@ static void frame_receipt_json(BlitRuntime *runtime, char *body,
              runtime->frame_revision);
 }
 
+/* ADR 0245 section 1: a session's view of the installed glyph sets, by
+   the same rule as whose frames it takes (ADR 0202, frame_peer_allowed):
+   a login session's is the signed-in user's, and before anyone signs in
+   the system view (NULL: the login screen sees no user's sets); any other
+   session's is the account it runs as. Asked each time, so a sign-in or
+   sign-out changes it with no step of its own. */
+static const BlitGlyphView *session_glyph_view(BlitSession *session)
+{
+    if (session->login_manager) {
+        if (session->login_identity_state != 2) return NULL;
+        session->glyph_view.uid = (long)session->login_identity_uid;
+        return &session->glyph_view;
+    }
+    session->glyph_view.uid = (long)session->frame_uid;
+    return &session->glyph_view;
+}
+
 static BlitSession *find_session_id(BlitRuntime *runtime,
                                     unsigned long long session_id)
 {
@@ -18542,7 +18560,6 @@ static int create_session(BlitRuntime *runtime, const char *json,
                      sizeof(session->hibr_session_token), "%s", session_token);
             snprintf(session->frame_token, sizeof(session->frame_token), "%s", frame_token);
             session->frame_uid = run_as_user ? run_uid : geteuid();
-            session->glyph_view.uid = (long)session->frame_uid;
             ++runtime->next_session_id;
             session->process_id = process_id;
             session->pty_fd = master_fd;
@@ -19747,7 +19764,7 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
                     send_problem(fd, 404, "Not Found", "session_not_found", "The terminal session does not exist.");
                     return;
                 }
-                view = &session->glyph_view;
+                view = session_glyph_view(session);
                 seen_session = 1;
             } else {
                 page_query = 1;
@@ -30047,7 +30064,7 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
                 surface->graphics_prepared.signature :
                 graphics_scene_signature(runtime, output_index_for_surface);
         views[view_count].graphics_damage_complete = surface->graphics_damage_prepared;
-        views[view_count].glyph_view = &render_source->glyph_view;
+        views[view_count].glyph_view = session_glyph_view(render_source);
         if (pane != NULL) {
             views[view_count].effects = pane_effect_set(runtime, pane);
             views[view_count].effect_x = pane->pixel_region_x;
