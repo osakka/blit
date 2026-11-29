@@ -12,8 +12,10 @@
   Step 3's set level, the amendment's registry `sets` and the HTTP lookup,
   built in 0.3.134 (below, "Step 3's set level as built";
   `glyph_sets_gate`); its in-band `names` capability (`q ; name=`, `n`) is
-  still a draft (`docs/protocols/glyph-sets.md`). Not built: step 4 (FNT
-  and SGR 10-19) and step 5 (OSC 66). The old icon range still draws
+  still a draft (`docs/protocols/glyph-sets.md`). Step 4 (FNT and SGR
+  10-19) built in 0.3.143, Gitea #212 (`cell_face_gate`,
+  `cell_face_render_gate`); hibr carries it in its half, #660. Not built:
+  step 5 (OSC 66; not now, the owner, 2026-11-29). The old icon range still draws
   (`BLIT_ICON_OLD_RANGE_DROPPED` is not defined).
 - Note: "Supersedes nothing yet" in the scope below was written before
   the two decisions. This record retired
@@ -227,6 +229,54 @@ are not, and nothing in band changed.
   bounds; 404 `unknown_set` and `unknown_name`, 410 `retired`; the bearer
   token; 405 for other methods. It fails on 0.3.133 (no `sets`).
   `font_registry_gate` prints the same line as before.
+
+## Step 4 as built (0.3.143, Gitea #212)
+
+Agreed with hibr before it was built (2026-11-29); nothing changes the
+decision above.
+
+- **Numbers.** Every registry face has a `number` (1-127) in
+  `assets/fonts/fonts.source.json`, stable and never reused, and a
+  `selectable` flag; `GET /v1/fonts` reports both. Selectable: the outline
+  text faces (hack, ibm-3270, jetbrains-mono-nl, fira-code, ibm-plex-mono)
+  and the symbol and maths faces (noto-sans-symbols, noto-sans-symbols-2,
+  noto-sans-math). Blit's own stack (icons, Nerd, Unifont, the emoji faces,
+  the Arabic word face, the PSFs) is not selectable; the Spleen masters wait
+  (a fixed-size family needs its master chosen per cell size).
+- **Escapes.** FNT `CSI slot ; number SP D` (slot 1-9, both parameters)
+  binds a slot to a selectable face, per session; any other number leaves
+  it unbound; RIS and DECSTR unbind all. SGR 11-19 give the cells written
+  after them the bound face; with the slot unbound they change nothing
+  (the Linux console's SGR 11 is another thing); SGR 10 and SGR 0 return to
+  the primary. A cell holds the face itself (bits 23-29 of its
+  attributes), resolved when written, so rebinding a slot redraws nothing
+  already written; an erased cell has none.
+- **Detection.** XTGETTCAP `Fnt` (a boolean) and `Fnts`
+  (`<number>:<id>,...`), names any terminal could adopt, asked as hibr asks
+  its other capabilities; not in Blit's Glyph Protocol support check.
+- **Drawing.** The face decides a cell's text glyph only. Box drawing,
+  blocks, braille, Powerline, bar corners, window chrome, Blit's icons,
+  Nerd's private-use icons, the installed block and format characters
+  ignore it and keep face 0's cache key; a glyph the face lacks is drawn by
+  the stack as before (and keyed as face 0). A text face is opened the
+  first time a cell asks for it, fitted to the cell as the text font is
+  (its '0' advance, its ascent and descent); a symbols face is drawn as the
+  symbol faces are. Under the pixel font a face's glyph is drawn by the
+  raster, not declined to the PSF. The raster's key carries the face (bits
+  25-31 above the scalar, beside the pen, bold and view bits), and so does
+  its bold key; the GLES sprite key carries it too. An Arabic run is shaped
+  in the Arabic word face whatever its face and ends where the face
+  changes.
+- **The cells API** reports `style.face` where it is not 0; a `PUT` may set
+  0 or a selectable face's number (400 otherwise).
+- **Gates.** `cell_face_render_gate` (CPU and GLES, Terminus and Hack: a
+  face's letters and arrows differ from the primary's, geometry and icons
+  do not, a glyph the face lacks falls back, an unknown number is the
+  primary, bold is the face's own, both draw orders on one raster and
+  atlas; it fails with the face taken out of the raster's key, out of the
+  sprite key, or with the scope rule removed) and `cell_face_gate` (the
+  numbers, XTGETTCAP, FNT and SGR through the cells, unbound slots,
+  DECSTR and RIS, erase, the cells PUT, the screen).
 
 ## Decided (the owner's, 2026-11-21)
 

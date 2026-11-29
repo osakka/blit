@@ -94,6 +94,7 @@ Programs started in a session get `TERM=xterm-kitty` and
 | 0 | Reset |
 | 1, 2, 3, 4, 5, 7, 8, 9 | Bold, dim, italic, underline, blink, reverse, hidden, strikethrough |
 | 22, 23, 24, 25, 27, 28, 29 | Turn the above off |
+| 10, 11–19 | The cell's face (ECMA-48; Gitea #212, ADR 0243 step 4): 11–19 select the face FNT bound to alternative font 1–9 for the cells written after it; with the slot unbound they change nothing (the Linux console's SGR 11 means something else, and programs written for it send it); 10, and 0, go back to the primary text font. The face decides a cell's text glyph only: box drawing, blocks, braille, Powerline, window chrome, Blit's and Nerd's icons and installed glyph sets ignore it, and a glyph the face lacks is drawn by Blit's stack as before. Ask XTGETTCAP `Fnt` before sending it |
 | 4:0 – 4:5 | No underline; single, double, curly, dotted, dashed (all drawn as one underline) |
 | 30–37, 40–47, 90–97, 100–107 | 16 colours, xterm's: `000000 cd0000 00cd00 cdcd00 0000ee cd00cd 00cdcd e5e5e5`, bright `7f7f7f ff0000 00ff00 ffff00 5c5cff ff00ff 00ffff ffffff` |
 | 38, 48, 58 with `;5;n`, `;2;r;g;b`, `:5:n`, `:2:r:g:b` or `:2:CS:r:g:b` | 256 colours and truecolour for text, background and underline |
@@ -162,7 +163,8 @@ wide as those glyphs' at every cell size: 1 px, and 3 px for 51:3.
 | --- | --- |
 | `DCS … q` | Sixel image |
 | `DCS $ q` | Request a setting (DECRQSS): margins, cursor style, SGR with its colours, protection, conformance and others |
-| `DCS + q` | Terminal capabilities (XTGETTCAP): name, colours, RGB, size, `Tc`, `bce`, and Blit's `sgr-framed`, `sgr-framed-bar`, `sgr-shadow`, `sgr-icon-pen` (booleans: `DCS 1 + r <hex name> ST` when present, `DCS 0 + r <hex name> ST` otherwise) |
+| `DCS + q` | Terminal capabilities (XTGETTCAP): name, colours, RGB, size, `Tc`, `bce`, and Blit's `sgr-framed`, `sgr-framed-bar`, `sgr-shadow`, `sgr-icon-pen` (booleans: `DCS 1 + r <hex name> ST` when present, `DCS 0 + r <hex name> ST` otherwise); `Fnt`, a boolean, present where FNT and SGR 10-19 are honoured, and `Fnts`, the faces FNT may bind, `<number>:<id>,...` by number (Gitea #212) |
+| `CSI Ps1 ; Ps2 SP D` | FNT (ECMA-48 8.3.53, Gitea #212): alternative font Ps1 (1–9) is the registry face numbered Ps2 (`GET /v1/fonts`, `registry[].number`), if it is one `Fnts` lists; any other number leaves the slot unbound. Both parameters always (kitty reads one-parameter `CSI n SP D` as cursor-back; Blit ignores it). The bindings are the session's; RIS and DECSTR unbind them all |
 
 ## APC
 

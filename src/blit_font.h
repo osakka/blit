@@ -40,8 +40,10 @@ typedef struct BlitFont {
     /* scalar, columns, the cell's icon pen (ADR 0221: BlitRasterIconPen),
        bold (ADR 0240), the view the cell is drawn in (ADR 0245; NULL: the
        system view), glyph. */
-    int (*raster_get)(void *, uint32_t, int, int, int, const BlitGlyphView *, struct BlitRasterGlyph *);
-    int (*raster_cluster_get)(void *, const BlitCellCluster *, int, const BlitGlyphView *,
+    /* ... and the cell's face (Gitea #212: a registry face's number, 0 the
+       primary). */
+    int (*raster_get)(void *, uint32_t, int, int, int, int, const BlitGlyphView *, struct BlitRasterGlyph *);
+    int (*raster_cluster_get)(void *, const BlitCellCluster *, int, int, const BlitGlyphView *,
                               struct BlitRasterGlyph *);
     /* ADR 0211: one pen's plane of a Slate window glyph. */
     int (*raster_plane_get)(void *, uint32_t, int, struct BlitRasterGlyph *);

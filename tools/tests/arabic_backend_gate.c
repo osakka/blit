@@ -85,7 +85,7 @@ static void paint_reference(int cursor)
             BlitCellCluster key;
             BlitRasterGlyph g;
             CHECK(blit_cell_cluster_init(&key,cps[row][col],marks[row][col],counts[row][col],1));
-            CHECK(font->raster_cluster_get(font->raster_state,&key,0,NULL,&g));
+            CHECK(font->raster_cluster_get(font->raster_state,&key,0,0,NULL,&g));
             paint_glyph(&g,row,col,cursor);
         }
     }

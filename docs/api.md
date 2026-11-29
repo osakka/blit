@@ -270,7 +270,10 @@ version. Among its flags, the terminal's SGR extensions: `sgr-framed` (SGR
 `sgr-framed-bar` (51:2, a Slate title bar's rows in the cell's pens; 51:4
 is its alias), `sgr-shadow` (66 and 67, a drop shadow under the cell's
 glyph) and `sgr-icon-pen` (68:v and 69, the pen of Blit's colour icons in
-that cell; the cells API's `style.icon_pen`). See
+that cell; the cells API's `style.icon_pen`). A cell in a face other than
+the primary (SGR 11-19, FNT; Gitea #212) carries `style.face`, the face's
+registry number; a cells `PUT` may set it to 0 or a selectable face's
+number, and is refused `400` for any other. See
 [the terminal reference](terminal.md#sgr).
 
 ## Presentation configuration ownership
@@ -1281,15 +1284,22 @@ example:
 ```json
 "registry": [
   {"id": "hack", "role": "text", "draw": "cell",
-   "file": "text/Hack-Regular.ttf", "family": "Hack"},
+   "file": "text/Hack-Regular.ttf", "family": "Hack", "number": 1, "selectable": true},
   {"id": "blit-icons", "role": "icons", "draw": "fitted",
-   "file": "BlitIcons-Regular.ttf", "family": "Blit Icons"},
+   "file": "BlitIcons-Regular.ttf", "family": "Blit Icons", "number": 11, "selectable": false},
   {"id": "noto-naskh-arabic", "role": "arabic_words", "draw": "words",
-   "file": "NotoNaskhArabic-Regular.ttf", "family": "Noto Naskh Arabic"},
+   "file": "NotoNaskhArabic-Regular.ttf", "family": "Noto Naskh Arabic", "number": 20, "selectable": false},
   {"id": "blit-terminus16", "role": "pixel_fallback", "draw": "cell",
-   "file": "Blit-Terminus16.psf", "family": null}
+   "file": "Blit-Terminus16.psf", "family": null, "number": 21, "selectable": false}
 ]
 ```
+
+Each face has a `number` (1-127), stable and never reused: it is the
+registry's, not the list's order, and FNT binds a face by it (Gitea #212,
+"The cell's face" in `docs/terminal.md`). `selectable` says whether a cell
+may be drawn in it: the outline text faces (Hack, IBM 3270, JetBrains Mono
+NL, Fira Code, IBM Plex Mono) and the symbol and maths faces; the rest are
+Blit's own stack. XTGETTCAP `Fnts` lists the same, as `<number>:<id>,...`.
 
 `sets` (ADR 0243 step 3) is every glyph set this server answers for by set
 and name, the same list as `GET /v1/fonts/sets`: each `{id, owner, scope,

@@ -62,6 +62,8 @@
   "text": [
     {
       "id": "hack",
+      "number": 1,
+      "selectable": true,
       "role": "text",
       "draw": "cell",
       "family": "Hack",
@@ -78,6 +80,8 @@
     },
     {
       "id": "ibm-3270",
+      "number": 2,
+      "selectable": true,
       "role": "text",
       "draw": "cell",
       "family": "IBM 3270",
@@ -94,6 +98,8 @@
     },
     {
       "id": "jetbrains-mono-nl",
+      "number": 3,
+      "selectable": true,
       "role": "text",
       "draw": "cell",
       "family": "JetBrains Mono NL",
@@ -110,6 +116,8 @@
     },
     {
       "id": "fira-code",
+      "number": 4,
+      "selectable": true,
       "role": "text",
       "draw": "cell",
       "family": "Fira Code",
@@ -126,6 +134,8 @@
     },
     {
       "id": "ibm-plex-mono",
+      "number": 5,
+      "selectable": true,
       "role": "text",
       "draw": "cell",
       "family": "IBM Plex Mono",
@@ -142,6 +152,7 @@
     },
     {
       "id": "spleen-6x12",
+      "number": 6,
       "role": "text",
       "draw": "cell",
       "family": "Spleen 6x12",
@@ -158,6 +169,7 @@
     },
     {
       "id": "spleen-8x16",
+      "number": 7,
       "role": "text",
       "draw": "cell",
       "family": "Spleen 8x16",
@@ -174,6 +186,7 @@
     },
     {
       "id": "spleen-12x24",
+      "number": 8,
       "role": "text",
       "draw": "cell",
       "family": "Spleen 12x24",
@@ -190,6 +203,7 @@
     },
     {
       "id": "spleen-16x32",
+      "number": 9,
       "role": "text",
       "draw": "cell",
       "family": "Spleen 16x32",
@@ -206,6 +220,7 @@
     },
     {
       "id": "spleen-32x64",
+      "number": 10,
       "role": "text",
       "draw": "cell",
       "family": "Spleen 32x64",
@@ -224,6 +239,7 @@
   "stack": {
     "icons": {
       "id": "blit-icons",
+      "number": 11,
       "role": "icons",
       "draw": "fitted",
       "family": "Blit Icons",
@@ -234,6 +250,7 @@
     },
     "nerd": {
       "id": "symbols-nerd-font-mono",
+      "number": 12,
       "role": "nerd",
       "draw": "fitted",
       "family": "Symbols Nerd Font Mono",
@@ -247,6 +264,8 @@
     "symbols": [
       {
         "id": "noto-sans-symbols-2",
+        "number": 13,
+        "selectable": true,
         "role": "symbols",
         "draw": "fitted",
         "family": "Noto Sans Symbols 2",
@@ -258,6 +277,8 @@
       },
       {
         "id": "noto-sans-symbols",
+        "number": 14,
+        "selectable": true,
         "role": "symbols",
         "draw": "fitted",
         "family": "Noto Sans Symbols",
@@ -269,6 +290,8 @@
       },
       {
         "id": "noto-sans-math",
+        "number": 15,
+        "selectable": true,
         "role": "symbols",
         "draw": "fitted",
         "family": "Noto Sans Math",
@@ -282,6 +305,7 @@
     "unifont": [
       {
         "id": "unifont",
+        "number": 16,
         "role": "unifont",
         "draw": "fitted",
         "family": "Unifont",
@@ -294,6 +318,7 @@
       },
       {
         "id": "unifont-upper",
+        "number": 17,
         "role": "unifont",
         "draw": "fitted",
         "family": "Unifont Upper",
@@ -308,6 +333,7 @@
   },
   "colour": {
     "id": "noto-color-emoji",
+    "number": 18,
     "role": "colour",
     "draw": "colour",
     "family": "Noto Color Emoji",
@@ -321,6 +347,7 @@
   },
   "text_emoji": {
     "id": "noto-emoji",
+    "number": 19,
     "role": "text_emoji",
     "draw": "cell",
     "family": "Noto Emoji",
@@ -338,6 +365,7 @@
     },
     "naskh": {
       "id": "noto-naskh-arabic",
+      "number": 20,
       "role": "arabic_words",
       "draw": "words",
       "family": "Noto Naskh Arabic",
@@ -360,6 +388,7 @@
   "pixel": {
     "fallback": {
       "id": "blit-terminus16",
+      "number": 21,
       "role": "pixel_fallback",
       "draw": "cell",
       "file": "Blit-Terminus16.psf",
@@ -373,6 +402,7 @@
     },
     "wide": {
       "id": "blit-unifont16",
+      "number": 22,
       "role": "pixel_wide",
       "draw": "cell",
       "file": "Blit-Unifont16.psf",

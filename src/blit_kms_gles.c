@@ -37,6 +37,8 @@ typedef struct {
     /* ADR 0245: an installed codepoint outside the view it was drawn for,
        drawn as an uncovered one; its sprite is never another view's. */
     int hidden;
+    /* Gitea #212: the cell's face (a registry face's number, 0 the primary). */
+    int face;
     const void *font, *font_data, *raster, *wide, *wide_data;
     /* The ink's place in the atlas (empty ink has w == 0), its offset from
        the cell's top-left, and how it blends. */
@@ -166,7 +168,7 @@ static unsigned kms_sprite_hash(const KmsSprite *key)
 #define KMS_MIX(v) do { h ^= (uint32_t)(v); h *= 16777619U; } while (0)
     KMS_MIX(key->cp); KMS_MIX(key->count); KMS_MIX(key->width);
     KMS_MIX(key->height); KMS_MIX(key->lean); KMS_MIX(key->bold); KMS_MIX(key->plane);
-    KMS_MIX(key->pen); KMS_MIX(key->hidden);
+    KMS_MIX(key->pen); KMS_MIX(key->hidden); KMS_MIX(key->face);
     KMS_MIX((uintptr_t)key->font); KMS_MIX((uintptr_t)key->font_data);
     KMS_MIX((uintptr_t)key->raster); KMS_MIX((uintptr_t)key->wide);
     for (i = 0; i < key->count; ++i) KMS_MIX(key->marks[i]);
@@ -178,7 +180,7 @@ static int kms_sprite_same(const KmsSprite *a, const KmsSprite *b)
 {
     return a->cp == b->cp && a->count == b->count && a->width == b->width &&
         a->height == b->height && a->lean == b->lean && a->bold == b->bold &&
-        a->plane == b->plane && a->pen == b->pen && a->hidden == b->hidden &&
+        a->plane == b->plane && a->pen == b->pen && a->hidden == b->hidden && a->face == b->face &&
         a->font == b->font && a->font_data == b->font_data &&
         a->raster == b->raster && a->wide == b->wide &&
         a->wide_data == b->wide_data &&
@@ -224,14 +226,14 @@ static void kms_sprite_draw(KmsOutput *scratch, const BlitFont *font, const Blit
         return;
     }
     draw_cell_glyphs(scratch, font, wide, cp, key->count ? key->marks : NULL, key->count,
-                     x, y, width, height, 0xffffffU, lean, bold, key->pen);
+                     x, y, width, height, 0xffffffU, lean, bold, key->pen, key->face);
 }
 
 static const KmsSprite *kms_sprite(BlitKms *kms, KmsGlesResources *r,
                                    const BlitFont *font, const BlitFont *wide,
                                    uint32_t cp, const uint32_t *marks,
                                    unsigned count, int width, int height,
-                                   int lean, int bold, int plane, int pen,
+                                   int lean, int bold, int plane, int pen, int face,
                                    const BlitGlyphView *view)
 {
     KmsSprite key;
@@ -259,6 +261,7 @@ static const KmsSprite *kms_sprite(BlitKms *kms, KmsGlesResources *r,
     key.width = width; key.height = height; key.lean = lean; key.bold = bold;
     key.plane = plane;
     key.pen = pen;
+    key.face = plane ? 0 : face;
     /* ADR 0245: the view, before the atlas. */
     key.hidden = !plane && !blit_font_installed_visible(view, cp);
     key.font = font; key.font_data = font ? font->data : NULL;
@@ -303,7 +306,7 @@ static const KmsSprite *kms_sprite(BlitKms *kms, KmsGlesResources *r,
     if (!key.plane && !key.count && font && font->raster_get && font->raster_cell_width > 0) {
         BlitRasterGlyph glyph;
         if (font->raster_get(font->raster_state, cp, width > font->raster_cell_width ? 2 : 1,
-                             key.pen, bold, view, &glyph) &&
+                             key.pen, bold, key.face, view, &glyph) &&
             glyph.format == BLIT_RASTER_RGBA_PREMULTIPLIED)
             premultiplied = 1;
     }
@@ -665,7 +668,7 @@ static void kms_gles_glyph(BlitKms *kms, KmsGlesResources *r,
         view->codepoints[index] ? view->codepoints[index] : ' ',
         view->combining ? &view->combining[index * BLIT_MAX_COMBINING] : NULL,
         view->combining_count ? view->combining_count[index] : 0,
-        width, ch, lean, bold, 0, kms_sprite_pen(view, index), view->glyph_view);
+        width, ch, lean, bold, 0, kms_sprite_pen(view, index), KMS_FACE(attr), view->glyph_view);
     if (sprite == NULL || sprite->w == 0) return;
     blit_gles_quad(kms->gles, sprite->mode, r->atlas, r->atlas_size, r->atlas_size,
                    sprite->atlas_x, sprite->atlas_y, sprite->w, sprite->h,
@@ -680,7 +683,7 @@ static void kms_gles_window_glyph(BlitKms *kms, KmsGlesResources *r, uint32_t cp
     int i;
     for (i = 0; i < 3; ++i) {
         const KmsSprite *sprite = kms_sprite(kms, r, kms->font, NULL, cp, NULL, 0,
-                                             width, ch, 0, 0, planes[i], 0, NULL);
+                                             width, ch, 0, 0, planes[i], 0, 0, NULL);
         if (sprite == NULL || sprite->w == 0) continue;
         blit_gles_quad(kms->gles, sprite->mode, r->atlas, r->atlas_size, r->atlas_size,
                        sprite->atlas_x, sprite->atlas_y, sprite->w, sprite->h,

@@ -111,7 +111,12 @@ Dir.mktmpdir('blit-font-registry') do |root|
     code, body = get.call('/v1/fonts')
     check(code == 200, "GET /v1/fonts -> #{code}")
     reported = JSON.parse(body).fetch('registry')
-    expected = table.map { |f| { 'id' => f['id'], 'role' => f['role'], 'draw' => f['draw'], 'file' => f['file'], 'family' => f['family'] } }
+    # Gitea #212: each face's number and whether a cell may select it, as
+    # the registry says them.
+    expected = table.map do |f|
+      { 'id' => f['id'], 'role' => f['role'], 'draw' => f['draw'], 'file' => f['file'], 'family' => f['family'],
+        'number' => f['number'], 'selectable' => f['selectable'] == true }
+    end
     check(reported == expected, "GET /v1/fonts registry differs: #{(reported - expected) + (expected - reported)}")
     check(reported.map { |f| f['role'] }.uniq.sort == ROLES.sort, "GET /v1/fonts roles #{reported.map { |f| f['role'] }.uniq}")
   ensure

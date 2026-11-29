@@ -59,6 +59,9 @@
 #define KMS_ATTR_SHADOW_FLUSH (1U << 20)
 /* ADR 0221: the server's icon pen field (SGR 68), BlitRasterIconPen's values. */
 #define KMS_ICON_PEN(attr) ((int)(((attr) >> 21) & 3U))
+/* Gitea #212: the cell's face, a registry face's number (0 the primary),
+   in the attributes' bits 23-29 (blit_server.c, BLIT_ATTR_FACE). */
+#define KMS_FACE(attr) ((int)(((attr) >> 23) & 0x7fU))
 
 typedef struct {
     uint32_t fb;
@@ -1012,7 +1015,7 @@ static void draw_cell_raster(KmsOutput *output, const BlitFont *font,
    overstrike itself is the caller's second draw, one pixel right. */
 static void draw_glyph(KmsOutput *output, const BlitFont *font,
                        uint32_t codepoint, int x, int y, int cw, int ch,
-                       uint32_t color, int lean, int trim, int pen, int bold)
+                       uint32_t color, int lean, int trim, int pen, int bold, int face)
 {
     int glyph_row;
     int glyph_column;
@@ -1022,7 +1025,7 @@ static void draw_glyph(KmsOutput *output, const BlitFont *font,
     if (font && font->raster_get && font->raster_blend) {
         BlitRasterGlyph raster;
         int columns = cw > font->raster_cell_width ? 2 : 1;
-        if (font->raster_get(font->raster_state, codepoint, columns, pen, bold, output->glyph_view, &raster)) {
+        if (font->raster_get(font->raster_state, codepoint, columns, pen, bold, face, output->glyph_view, &raster)) {
             draw_cell_raster(output, font, &raster, x, y, cw, ch, color, lean, trim);
             return;
         }
@@ -1089,7 +1092,7 @@ static void draw_window_cell(KmsOutput *output, const BlitFont *font, uint32_t c
     BlitRasterGlyph raster;
     int i;
     if (!font || !font->raster_plane_get || !font->raster_blend) {
-        draw_glyph(output, font, cp, x, y, cw, ch, pens->fg, 0, 0, 0, 0);
+        draw_glyph(output, font, cp, x, y, cw, ch, pens->fg, 0, 0, 0, 0, 0);
         return;
     }
     for (i = 0; i < 3; ++i)
@@ -1128,24 +1131,27 @@ static void draw_cell_glyphs(KmsOutput *output, const BlitFont *font,
                               const BlitFont *wide_font, uint32_t cp,
                               const uint32_t *marks, unsigned count,
                               int x, int y, int cw, int ch, uint32_t fg,
-                              int lean, int bold, int pen)
+                              int lean, int bold, int pen, int face)
 {
-    const BlitFont *glyph_font = blit_font_cell_source(font, wide_font, cp);
+    /* Gitea #212: a cell in a selected face is the raster's to draw (the
+       face, or the stack where the face lacks the glyph), not the wide
+       PSF's. */
+    const BlitFont *glyph_font = face ? font : blit_font_cell_source(font, wide_font, cp);
     BlitCellCluster key;
     BlitRasterGlyph raster;
     unsigned i;
     if (count && font && font->raster_cluster_get && font->raster_blend &&
         blit_cell_cluster_init(&key, cp, marks, count,
                                cw > font->raster_cell_width ? 2 : 1) &&
-        font->raster_cluster_get(font->raster_state, &key, bold, output->glyph_view, &raster)) {
+        font->raster_cluster_get(font->raster_state, &key, bold, face, output->glyph_view, &raster)) {
         draw_cell_raster(output, font, &raster, x, y, cw, ch, fg, lean, 0);
         if (bold) draw_cell_raster(output, font, &raster, x + 1, y, cw, ch, fg, lean, 1);
         return;
     }
-    draw_glyph(output, glyph_font, cp, x, y, cw, ch, fg, lean, 0, pen, bold);
-    if (bold) draw_glyph(output, glyph_font, cp, x + 1, y, cw, ch, fg, lean, 1, pen, 1);
+    draw_glyph(output, glyph_font, cp, x, y, cw, ch, fg, lean, 0, pen, bold, face);
+    if (bold) draw_glyph(output, glyph_font, cp, x + 1, y, cw, ch, fg, lean, 1, pen, 1, face);
     if (marks) for (i = 0; i < count && i < BLIT_MAX_COMBINING; ++i)
-        draw_glyph(output, font, marks[i], x, y, cw, ch, fg, lean, 0, 0, 0);
+        draw_glyph(output, font, marks[i], x, y, cw, ch, fg, lean, 0, 0, 0, face);
 }
 
 /* ADR 0241: a row's runs of Arabic cells, made once per row and frame, and
@@ -1197,6 +1203,25 @@ static int kms_row_words(const BlitKmsSurfaceView *view, int row, KmsRowWords *r
             rw->cells[column] = &rw->clusters[column];
     }
     rw->run_count = blit_cell_word_runs(rw->cells, view->columns, rw->runs, view->columns);
+    {
+        /* Gitea #212: a run ends where the cells' face changes. Each part is
+           still shaped in the Arabic word face; only the run is cut. */
+        int r, c, n = rw->run_count;
+        for (r = 0; r < n && rw->run_count < view->columns; ++r)
+            for (c = rw->runs[r].start + 1; c < rw->runs[r].start + rw->runs[r].count; ++c)
+                if (KMS_FACE(view->attributes[row * view->stride + c]) !=
+                    KMS_FACE(view->attributes[row * view->stride + c - 1]) && rw->run_count < view->columns) {
+                    int moved = rw->runs[r].start + rw->runs[r].count - c, k;
+                    for (k = rw->run_count; k > r + 1; --k) rw->runs[k] = rw->runs[k - 1];
+                    rw->runs[r + 1] = rw->runs[r];
+                    rw->runs[r + 1].start = c;
+                    rw->runs[r + 1].count = moved;
+                    rw->runs[r].count -= moved;
+                    ++rw->run_count;
+                    ++n;
+                    break;
+                }
+    }
     {
         int r, c;
         for (r = 0; r < rw->run_count; ++r)
@@ -1260,7 +1285,7 @@ static void draw_cell_ink(KmsOutput *output, const BlitFont *font, const BlitFon
     draw_cell_glyphs(output, font, (attr & KMS_ATTR_WIDE) ? wide_font : NULL, cp,
                      view->combining ? &view->combining[index * BLIT_MAX_COMBINING] : NULL,
                      view->combining_count ? view->combining_count[index] : 0,
-                     x, y, (attr & KMS_ATTR_WIDE) ? cw * 2 : cw, ch, fg, lean, bold, pen);
+                     x, y, (attr & KMS_ATTR_WIDE) ? cw * 2 : cw, ch, fg, lean, bold, pen, KMS_FACE(attr));
 }
 
 #define KMS_GRAPHICS_Z_UNDER_BACKGROUND (-1073741824)
@@ -1755,7 +1780,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
                     view->combining_count ? view->combining_count[cursor_index] : 0,
                     cursor_x, cursor_y, cw * cursor_cells, ch, cursor_bg,
                     (cursor_attr & KMS_ATTR_ITALIC) ? italic_lean : 0, (cursor_attr & 1) != 0,
-                    KMS_ICON_PEN(cursor_attr));
+                    KMS_ICON_PEN(cursor_attr), KMS_FACE(cursor_attr));
         }
     }
 effects:

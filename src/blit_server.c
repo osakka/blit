@@ -258,6 +258,12 @@ static const char *const blit_shadow_names[6] = {
    colour icons look at it; it changes nothing else a cell draws. */
 #define BLIT_ATTR_ICON_PEN_SHIFT 21
 #define BLIT_ATTR_ICON_PEN_ALL (3U << BLIT_ATTR_ICON_PEN_SHIFT)
+/* Gitea #212 (ADR 0243 step 4): the cell's face, a registry face's number
+   (0 the primary text font), chosen with SGR 11-19 from the slots FNT
+   binds; bits 23-29. The raster's key has room for 7 bits (1-127). */
+#define BLIT_ATTR_FACE_SHIFT 23
+#define BLIT_ATTR_FACE_ALL (0x7fU << BLIT_ATTR_FACE_SHIFT)
+#define BLIT_ATTR_FACE(attributes) (((attributes) >> BLIT_ATTR_FACE_SHIFT) & 0x7fU)
 #define BLIT_ICON_PEN(attributes) (((attributes) >> BLIT_ATTR_ICON_PEN_SHIFT) & 3U)
 static const char *const blit_icon_pen_names[4] = { "colour", "auto", "black", "white" };
 
@@ -1322,6 +1328,9 @@ typedef struct {
        draws pays nothing, and dropped by RIS and DECSTR. */
     uint32_t terminal_sixel_palette[BLIT_SIXEL_COLOR_REGISTERS];
     int terminal_sixel_palette_ready;
+    /* Gitea #212: FNT's alternative fonts 1-9, each a selectable registry
+       face's number, 0 unbound; per session, dropped by RIS and DECSTR. */
+    unsigned char terminal_font_slots[10];
     /* DECSDM (mode 80) and xterm's 8452. DECSDM *set* is display mode, which
        homes the image and leaves the cursor alone; reset -- the power-up
        default -- is sixel scrolling. That polarity is DEC's and current
@@ -2283,6 +2292,8 @@ static BlitSurface *find_surface_id(BlitRuntime *runtime,
 static BlitSession *find_session_id(BlitRuntime *runtime,
                                     unsigned long long session_id);
 static const BlitGlyphView *session_glyph_view(BlitSession *session);
+static int font_registry_selectable(int number);
+static void font_registry_selectable_list(char *out, size_t capacity);
 static void destroy_session(BlitRuntime *runtime, BlitSession *session);
 static int output_animated(const BlitRuntime *runtime, int output_index);
 static int output_animation_hz(const BlitRuntime *runtime, int output_index,
@@ -8329,6 +8340,13 @@ static int surface_snapshot_json(const BlitSurface *surface,
                     (unsigned int)(surface->underline_color[y][x] ?
                         surface->underline_color[y][x] - 1 : 0)))
                     return 0;
+                /* Gitea #212: the cell's face, where it is not the primary. */
+                if (BLIT_ATTR_FACE(attributes)) {
+                    used -= 1;   /* inside the style object */
+                    if (!json_appendf(body, capacity, &used, ",\"face\":%u}",
+                                      (unsigned)BLIT_ATTR_FACE(attributes)))
+                        return 0;
+                }
             }
             if (link != 0 && session != NULL && link <= session->terminal_link_count) {
                 char escaped_link[512];
@@ -8599,7 +8617,7 @@ static const char *cell_misplaced_style_key(const char *cell_json)
     static const char *const style_keys[] = {
         "foreground", "background", "underline_color", "bold", "dim",
         "italic", "underline", "blink", "inverse", "strike", "concealed",
-        "framed", "shadow", "icon_pen"
+        "framed", "shadow", "icon_pen", "face"
     };
     size_t i;
 
@@ -9412,6 +9430,16 @@ static int apply_cell_update(BlitSurface *surface, const char *json,
                     ;
                 if (pen < 4) attributes |= (uint32_t)pen << BLIT_ATTR_ICON_PEN_SHIFT;
                 else style_valid = 0;
+            }
+            {
+                /* Gitea #212: a selectable registry face's number, or 0. */
+                int face;
+                if (json_key_cursor(style_json, "face") != NULL) {
+                    if (json_int(style_json, "face", &face) && (face == 0 || font_registry_selectable(face)))
+                        attributes |= (uint32_t)face << BLIT_ATTR_FACE_SHIFT;
+                    else
+                        style_valid = 0;
+                }
             }
             if (json_string(style_json, "underline_color", color_text,
                             sizeof(color_text))) {
@@ -13443,6 +13471,16 @@ static const char *terminal_termcap_value(const BlitSession *session,
         snprintf(storage, capacity, "8/8/8");
         return storage;
     }
+    if (strcmp(name, "Fnt") == 0) {
+        /* Gitea #212: FNT binds a slot to a face and SGR 11-19 select it. */
+        *boolean = 1;
+        return storage;
+    }
+    if (strcmp(name, "Fnts") == 0) {
+        /* The faces FNT may bind: "<number>:<id>,...". */
+        font_registry_selectable_list(storage, capacity);
+        return storage;
+    }
     if (strcmp(name, "cols") == 0) {
         snprintf(storage, capacity, "%d", surface->width);
         return storage;
@@ -13490,10 +13528,11 @@ static void terminal_report_termcap(BlitSession *session,
         size_t length = separator != NULL ? (size_t)(separator - cursor) :
             strlen(cursor);
         char name[64];
-        char value[64];
+        /* Fnts, the selectable faces (Gitea #212), is the longest value. */
+        char value[600];
         char encoded_name[160];
-        char encoded_value[160];
-        char reply[512];
+        char encoded_value[1210];
+        char reply[1400];
         const char *resolved;
         int boolean = 0;
 
@@ -14196,6 +14235,18 @@ static void terminal_apply_sgr(BlitSession *session, const char *sequence)
             session->terminal_attributes |= BLIT_ATTR_BLINK;
         } else if (value == 7) {
             session->terminal_attributes |= BLIT_ATTR_INVERSE;
+        } else if (value == 10) {
+            /* Gitea #212: the primary font. */
+            session->terminal_attributes &= (uint32_t)~BLIT_ATTR_FACE_ALL;
+        } else if (value >= 11 && value <= 19) {
+            /* A bound slot's face; an unbound one changes nothing (the
+               Linux console's SGR 11 is another thing, and programs written
+               for it send it). */
+            unsigned face = session->terminal_font_slots[value - 10];
+            if (face) {
+                session->terminal_attributes &= (uint32_t)~BLIT_ATTR_FACE_ALL;
+                session->terminal_attributes |= (uint32_t)face << BLIT_ATTR_FACE_SHIFT;
+            }
         } else if (value == 22) {
             session->terminal_attributes &=
                 (uint32_t)~(BLIT_ATTR_BOLD | BLIT_ATTR_DIM);
@@ -15022,6 +15073,7 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         session->terminal_pointer_depth = 0;
         terminal_set_synchronized(session, surface, 0);
         terminal_sixel_reset_palette(session);
+        memset(session->terminal_font_slots, 0, sizeof(session->terminal_font_slots));
         session->terminal_sixel_display_mode = 0;
         session->terminal_sixel_cursor_right = 0;
         surface->cursor_style = 1;
@@ -15205,6 +15257,14 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         }
     } else if (prefix == 0 && intermediate == 0 && command == 'm') {
         terminal_apply_sgr(session, sequence);
+    } else if (!private_mode && intermediate == ' ' && command == 'D') {
+        /* Gitea #212: FNT, ECMA-48 8.3.53, "CSI Ps1 ; Ps2 SP D": alternative
+           font Ps1 (1-9) is the registry face numbered Ps2, if a cell may
+           select it; anything else leaves the slot unbound. Only with both
+           parameters (kitty reads one parameter as cursor-back). */
+        if (has_first && has_second && first >= 1 && first <= 9)
+            session->terminal_font_slots[first] =
+                (unsigned char)(font_registry_selectable(second) ? second : 0);
     } else if (!private_mode && intermediate == ' ' && command == 'q') {
         int style = has_first ? first : 0;
         if (style >= 0 && style <= 6) {
@@ -15858,6 +15918,7 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
                 surface->right_margin = surface->width - 1;
                 terminal_reset_tabs(surface);
                 terminal_sixel_reset_palette(session);
+                memset(session->terminal_font_slots, 0, sizeof(session->terminal_font_slots));
                 session->terminal_sixel_display_mode = 0;
                 session->terminal_sixel_cursor_right = 0;
                 memset(session->terminal_charset_dec, 0,
@@ -19623,11 +19684,36 @@ static const char *const font_hinting_names[] = {"full", "light", "none"};
    from the disk: the faces this build draws with, whatever the root holds. */
 typedef struct {
     const char *id, *role, *draw, *file, *family;
+    int number, selectable;   /* Gitea #212: FNT binds a face by its number */
 } FontRegistryFace;
 
-#define FONT_REGISTRY_FACE(id, role, draw, file, family) {id, role, draw, file, family},
+#define FONT_REGISTRY_FACE(id, role, draw, file, family, number, selectable) \
+    {id, role, draw, file, family, number, selectable},
 static const FontRegistryFace font_registry[] = { BLIT_FONT_REGISTRY(FONT_REGISTRY_FACE) };
 #undef FONT_REGISTRY_FACE
+
+/* Gitea #212: may a cell select the registry face numbered NUMBER? */
+static int font_registry_selectable(int number)
+{
+    size_t i;
+    for (i = 0; i < sizeof(font_registry) / sizeof(font_registry[0]); ++i)
+        if (font_registry[i].number == number) return font_registry[i].selectable;
+    return 0;
+}
+
+/* The selectable faces as XTGETTCAP's Fnts says them: "<number>:<id>,...",
+   by number. */
+static void font_registry_selectable_list(char *out, size_t capacity)
+{
+    size_t i, used = 0;
+    int number;
+    out[0] = '\0';
+    for (number = 1; number < 128; ++number)
+        for (i = 0; i < sizeof(font_registry) / sizeof(font_registry[0]); ++i)
+            if (font_registry[i].number == number && font_registry[i].selectable)
+                used += (size_t)snprintf(out + used, used < capacity ? capacity - used : 0, "%s%d:%s",
+                                         used ? "," : "", number, font_registry[i].id);
+}
 
 static void font_registry_json(char *body, size_t capacity, size_t *used)
 {
@@ -19637,8 +19723,10 @@ static void font_registry_json(char *body, size_t capacity, size_t *used)
         char family[160] = "null";
         if (face->family) snprintf(family, sizeof(family), "\"%s\"", face->family);
         json_appendf(body, capacity, used,
-            "%s{\"id\":\"%s\",\"role\":\"%s\",\"draw\":\"%s\",\"file\":\"%s\",\"family\":%s}",
-            i ? "," : "", face->id, face->role, face->draw, face->file, family);
+            "%s{\"id\":\"%s\",\"role\":\"%s\",\"draw\":\"%s\",\"file\":\"%s\",\"family\":%s,"
+            "\"number\":%d,\"selectable\":%s}",
+            i ? "," : "", face->id, face->role, face->draw, face->file, family, face->number,
+            face->selectable ? "true" : "false");
     }
 }
 

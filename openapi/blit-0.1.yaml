@@ -3074,11 +3074,19 @@ components:
             profiles and rejected say what the fonts root holds now.
           items:
             type: object
-            required: [id, role, draw, file, family]
+            required: [id, role, draw, file, family, number, selectable]
             properties:
               id:
                 type: string
                 description: The face's family name in kebab form; a pixel font's file name.
+              number:
+                type: integer
+                minimum: 1
+                maximum: 127
+                description: The face's number, the registry's, stable and never reused; FNT binds a face by it (Gitea #212).
+              selectable:
+                type: boolean
+                description: Whether a cell may be drawn in it (SGR 11-19 after FNT); XTGETTCAP Fnts lists the same.
               role:
                 type: string
                 enum: [text, icons, nerd, symbols, unifont, colour, text_emoji,
@@ -7099,6 +7107,15 @@ components:
         underline_color:
           type: string
           pattern: '^#[0-9a-fA-F]{6}$'
+        face:
+          type: integer
+          minimum: 0
+          maximum: 127
+          description: >-
+            Gitea #212: the face the cell's text is drawn in, a selectable
+            registry face's number (GET /v1/fonts registry[].number); absent
+            (0) for the primary text font. Set with FNT and SGR 11-19; a PUT
+            may set 0 or a selectable face's number.
       additionalProperties: false
     TextLayout:
       type: string

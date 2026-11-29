@@ -23,32 +23,34 @@
 /* The icon catalogue the icons are built from and /v1/fonts/icons serves. */
 #define BLIT_FONT_ICON_CATALOGUE "icons/catalogue.json"
 
-/* The whole registry, one X(id, role, draw, file, family) per face in the
-   registry's order; family is NULL where the face has none (a PSF). */
+/* The whole registry, one X(id, role, draw, file, family, number, selectable)
+   per face in the registry's order; family is NULL where the face has none
+   (a PSF); number is the face's, stable (Gitea #212: FNT binds a face by
+   it); selectable 1 for a face a cell may select (SGR 11-19). */
 #define BLIT_FONT_REGISTRY_COUNT 22
 #define BLIT_FONT_REGISTRY(X) \
-    X("hack", "text", "cell", "text/Hack-Regular.ttf", "Hack") \
-    X("ibm-3270", "text", "cell", "text/3270-Regular.ttf", "IBM 3270") \
-    X("jetbrains-mono-nl", "text", "cell", "text/JetBrainsMonoNL-Regular.ttf", "JetBrains Mono NL") \
-    X("fira-code", "text", "cell", "text/FiraCode-Regular.ttf", "Fira Code") \
-    X("ibm-plex-mono", "text", "cell", "text/IBMPlexMono-Regular.ttf", "IBM Plex Mono") \
-    X("spleen-6x12", "text", "cell", "text/spleen/spleen-6x12.otf", "Spleen 6x12") \
-    X("spleen-8x16", "text", "cell", "text/spleen/spleen-8x16.otf", "Spleen 8x16") \
-    X("spleen-12x24", "text", "cell", "text/spleen/spleen-12x24.otf", "Spleen 12x24") \
-    X("spleen-16x32", "text", "cell", "text/spleen/spleen-16x32.otf", "Spleen 16x32") \
-    X("spleen-32x64", "text", "cell", "text/spleen/spleen-32x64.otf", "Spleen 32x64") \
-    X("blit-icons", "icons", "fitted", "BlitIcons-Regular.ttf", "Blit Icons") \
-    X("symbols-nerd-font-mono", "nerd", "fitted", "SymbolsNerdFontMono-Regular.ttf", "Symbols Nerd Font Mono") \
-    X("noto-sans-symbols-2", "symbols", "fitted", "NotoSansSymbols2-Regular.ttf", "Noto Sans Symbols 2") \
-    X("noto-sans-symbols", "symbols", "fitted", "NotoSansSymbols-Regular.ttf", "Noto Sans Symbols") \
-    X("noto-sans-math", "symbols", "fitted", "NotoSansMath-Regular.ttf", "Noto Sans Math") \
-    X("unifont", "unifont", "fitted", "Unifont-Regular.otf", "Unifont") \
-    X("unifont-upper", "unifont", "fitted", "UnifontUpper-Regular.otf", "Unifont Upper") \
-    X("noto-color-emoji", "colour", "colour", "NotoColorEmoji.ttf", "Noto Color Emoji") \
-    X("noto-emoji", "text_emoji", "cell", "NotoEmojiText.ttf", "Noto Emoji") \
-    X("noto-naskh-arabic", "arabic_words", "words", "NotoNaskhArabic-Regular.ttf", "Noto Naskh Arabic") \
-    X("blit-terminus16", "pixel_fallback", "cell", "Blit-Terminus16.psf", NULL) \
-    X("blit-unifont16", "pixel_wide", "cell", "Blit-Unifont16.psf", NULL)
+    X("hack", "text", "cell", "text/Hack-Regular.ttf", "Hack", 1, 1) \
+    X("ibm-3270", "text", "cell", "text/3270-Regular.ttf", "IBM 3270", 2, 1) \
+    X("jetbrains-mono-nl", "text", "cell", "text/JetBrainsMonoNL-Regular.ttf", "JetBrains Mono NL", 3, 1) \
+    X("fira-code", "text", "cell", "text/FiraCode-Regular.ttf", "Fira Code", 4, 1) \
+    X("ibm-plex-mono", "text", "cell", "text/IBMPlexMono-Regular.ttf", "IBM Plex Mono", 5, 1) \
+    X("spleen-6x12", "text", "cell", "text/spleen/spleen-6x12.otf", "Spleen 6x12", 6, 0) \
+    X("spleen-8x16", "text", "cell", "text/spleen/spleen-8x16.otf", "Spleen 8x16", 7, 0) \
+    X("spleen-12x24", "text", "cell", "text/spleen/spleen-12x24.otf", "Spleen 12x24", 8, 0) \
+    X("spleen-16x32", "text", "cell", "text/spleen/spleen-16x32.otf", "Spleen 16x32", 9, 0) \
+    X("spleen-32x64", "text", "cell", "text/spleen/spleen-32x64.otf", "Spleen 32x64", 10, 0) \
+    X("blit-icons", "icons", "fitted", "BlitIcons-Regular.ttf", "Blit Icons", 11, 0) \
+    X("symbols-nerd-font-mono", "nerd", "fitted", "SymbolsNerdFontMono-Regular.ttf", "Symbols Nerd Font Mono", 12, 0) \
+    X("noto-sans-symbols-2", "symbols", "fitted", "NotoSansSymbols2-Regular.ttf", "Noto Sans Symbols 2", 13, 1) \
+    X("noto-sans-symbols", "symbols", "fitted", "NotoSansSymbols-Regular.ttf", "Noto Sans Symbols", 14, 1) \
+    X("noto-sans-math", "symbols", "fitted", "NotoSansMath-Regular.ttf", "Noto Sans Math", 15, 1) \
+    X("unifont", "unifont", "fitted", "Unifont-Regular.otf", "Unifont", 16, 0) \
+    X("unifont-upper", "unifont", "fitted", "UnifontUpper-Regular.otf", "Unifont Upper", 17, 0) \
+    X("noto-color-emoji", "colour", "colour", "NotoColorEmoji.ttf", "Noto Color Emoji", 18, 0) \
+    X("noto-emoji", "text_emoji", "cell", "NotoEmojiText.ttf", "Noto Emoji", 19, 0) \
+    X("noto-naskh-arabic", "arabic_words", "words", "NotoNaskhArabic-Regular.ttf", "Noto Naskh Arabic", 20, 0) \
+    X("blit-terminus16", "pixel_fallback", "cell", "Blit-Terminus16.psf", NULL, 21, 0) \
+    X("blit-unifont16", "pixel_wide", "cell", "Blit-Unifont16.psf", NULL, 22, 0)
 
 /* ADR 0243 step 3: the glyph sets (docs/protocols/glyph-sets.md), from the
    registry's sets level. One X(key, owner, scope, format, file, version,

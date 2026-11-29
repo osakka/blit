@@ -177,6 +177,17 @@ def generate():
         if face['id'] in ids:
             raise SystemExit(f"two faces are {face['id']}")
         ids.add(face['id'])
+        # Gitea #212: each face's number, stable and never reused (FNT binds
+        # a face by it); at most 127, which the raster's key has room for.
+        number = face.get('number')
+        if not isinstance(number, int) or not 1 <= number <= 127:
+            raise SystemExit(f"{face['id']}: number {number!r} is not 1 through 127")
+        if face.get('selectable', False) not in (True, False) or \
+                (face.get('selectable') and face['draw'] not in ('cell', 'fitted')):
+            raise SystemExit(f"{face['id']}: only a cell or fitted face is selectable")
+    numbers = [face['number'] for face in table]
+    if len(set(numbers)) != len(numbers):
+        raise SystemExit(f'two faces share a number: {sorted(numbers)}')
     missing = sorted(set(roles) - {face['role'] for face in table})
     if missing:
         raise SystemExit(f'roles with no face: {missing}')
@@ -210,14 +221,17 @@ def generate():
         "/* The icon catalogue the icons are built from and /v1/fonts/icons serves. */",
         f"#define BLIT_FONT_ICON_CATALOGUE {c_string(registry['custom_icons']['catalogue'])}",
         '',
-        '/* The whole registry, one X(id, role, draw, file, family) per face in the',
-        '   registry\'s order; family is NULL where the face has none (a PSF). */',
+        '/* The whole registry, one X(id, role, draw, file, family, number, selectable)',
+        '   per face in the registry\'s order; family is NULL where the face has none',
+        '   (a PSF); number is the face\'s, stable (Gitea #212: FNT binds a face by',
+        '   it); selectable 1 for a face a cell may select (SGR 11-19). */',
         f'#define BLIT_FONT_REGISTRY_COUNT {len(table)}',
         '#define BLIT_FONT_REGISTRY(X) \\',
     ]
     for face in table:
         out.append('    X(' + ', '.join(c_string(face.get(key)) for key in
-                                        ('id', 'role', 'draw', 'file', 'family')) + ') \\')
+                                        ('id', 'role', 'draw', 'file', 'family')) +
+                   f", {face['number']}, {1 if face.get('selectable') else 0}) \\")
     out[-1] = out[-1][:-2]
     sources, sets, retired = glyph_sets(registry, ids)
     out += [
