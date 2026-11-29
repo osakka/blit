@@ -367,6 +367,24 @@ Dir.mktmpdir('blit-glyph-install') do |work|
     # As a client uploads: the body only after 100 Continue (F.import).
     code, = F.import(PORT, TOKEN, 'x-fa', set, scope: 'users/0x10')
     check(code == 400, "a uid that is not one is 400, from the headers (#{code})")
+    # Gitea #217: a client that sends its body without waiting for 100
+    # Continue, to a route refused from its headers, reads the answer every
+    # time, never a reset (the refused connection is shut for writing and
+    # drained, not closed with its body unread).
+    early = lambda do |token|
+      Socket.tcp('127.0.0.1', PORT, connect_timeout: 5) do |sock|
+        body = 'x' * 65_536
+        sock.write("PUT /v1/fonts/glyphs/users/0x10/x-fa HTTP/1.1\r\nHost: x\r\n" \
+                   "#{token ? "Authorization: Bearer #{token}\r\n" : ''}Content-Length: #{body.bytesize}\r\n" \
+                   "X-Blit-Glyph-Parts: names=65536:#{'0' * 64}\r\n\r\n#{body}")
+        sock.read.to_s[/\AHTTP\/1\.1 (\d+)/, 1].to_i
+      end
+    rescue Errno::ECONNRESET, Errno::EPIPE
+      :reset
+    end
+    answers = Array.new(40) { |i| early.call(i.even? ? TOKEN : nil) }
+    check(answers.each_with_index.all? { |a, i| a == (i.even? ? 400 : 401) },
+          "an early body to a refused upload: the answer read 40 times out of 40, never a reset (#{answers.tally})")
 
     # A uid's sets are verified again and served after a restart.
     (document['server'] ||= {})['glyph_user_quota'] = 8192

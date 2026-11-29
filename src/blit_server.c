@@ -635,6 +635,12 @@ typedef struct {
     BlitGlyphUpload glyph_upload;
     char glyph_set[BLIT_GLYPH_SET_ID_MAX + 1];
     long glyph_uid;
+    /* Gitea #217: answered from its headers, its body perhaps still on the
+       way: the write side is shut and what still arrives is read and
+       dropped, until EOF, BLIT_HTTP_LINGER_BYTES or linger_until_us. */
+    int lingering;
+    uint64_t linger_until_us;
+    size_t linger_dropped;
     char glyph_directory[PATH_MAX];
     int screenshot_output_index;
     /* ADR 0189: a settings request parked until its save is durable:
@@ -33378,6 +33384,62 @@ static void remove_http_client(BlitRuntime *runtime, int index)
            sizeof(runtime->http_clients[index]));
 }
 
+/* Gitea #217: a request refused from its headers (a 401 before its body,
+   an upload refused before a byte is staged) has been answered, but its
+   client may still be sending the body. Closed now, the unread bytes make
+   the kernel answer with a reset, and a client still reading gets that
+   instead of the answer. So the write side is shut, the slot kept, and
+   what still arrives read and dropped until the client closes, 1 MiB has
+   been dropped, or 2 s have passed; then the slot goes as usual. */
+#define BLIT_HTTP_LINGER_BYTES (1u << 20)
+#define BLIT_HTTP_LINGER_US 2000000ULL
+
+static void linger_http_client(BlitRuntime *runtime, int index)
+{
+    BlitHttpClient *client;
+    if (index < 0 || index >= BLIT_MAX_HTTP_CLIENTS || !runtime->http_clients[index].used)
+        return;
+    client = &runtime->http_clients[index];
+    if (client->response_body != NULL || client->glyph_waiting) {
+        /* An answer still being written, or one still to come: as before. */
+        remove_http_client(runtime, index);
+        return;
+    }
+    if (client->update_fd >= 0) {
+        close(client->update_fd);
+        client->update_fd = -1;
+        update_unlink_staged(client);
+    }
+    if (client->glyph_active) {
+        if (client->glyph_fd >= 0) close(client->glyph_fd);
+        client->glyph_fd = -1;
+        glyph_remove_tree(client->glyph_directory, 0);
+        client->glyph_directory[0] = '\0';
+        client->glyph_active = 0;
+        blit_glyph_store.importing = 0;
+    }
+    shutdown(client->fd, SHUT_WR);
+    client->lingering = 1;
+    client->linger_until_us = monotonic_us() + BLIT_HTTP_LINGER_US;
+    client->linger_dropped = 0;
+    client->length = 0;
+}
+
+/* A lingering client's bytes read and dropped; the slot freed at its end. */
+static void service_http_linger(BlitRuntime *runtime, int index)
+{
+    BlitHttpClient *client = &runtime->http_clients[index];
+    unsigned char sink[16384];
+    for (;;) {
+        ssize_t got = recv(client->fd, sink, sizeof(sink), MSG_DONTWAIT);
+        if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
+        if (got <= 0 || (client->linger_dropped += (size_t)got) >= BLIT_HTTP_LINGER_BYTES) {
+            remove_http_client(runtime, index);
+            return;
+        }
+    }
+}
+
 static int add_http_client(BlitRuntime *runtime, int fd, uint32_t peer)
 {
     int i;
@@ -34548,7 +34610,7 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
         (size_t)(end - path) >= sizeof(target)) {
         send_problem(client->fd, 405, "Method Not Allowed", "method_not_allowed",
                      "This gateway route does not support the requested method.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     memcpy(target, path + strlen(prefix), (size_t)(end - path) - strlen(prefix));
@@ -34558,14 +34620,14 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
         else
             send_problem(client->fd, 405, "Method Not Allowed", "method_not_allowed",
                          "This gateway route does not support the requested method.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     path = end - strlen(id);
     id_length = (size_t)(end - path);
     if (!blit_glyph_installed_id_valid(path, id_length)) {
         glyph_query_malformed(client->fd);
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (request_content_length(client->request, &content_length) < 0 || content_length == 0 ||
@@ -34573,13 +34635,13 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
         strlen(parts) + 1 >= sizeof(parts)) {
         send_problem(client->fd, 400, "Bad Request", "glyph_parts_invalid",
                      "A body with Content-Length and X-Blit-Glyph-Parts (<part>=<length>:<sha256> per part) is required.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (!glyph_parts_parse(parts, content_length, &client->glyph_upload, &result)) {
         ++blit_glyph_store.refusals;
         glyph_send_result(client->fd, &result);
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     /* ADR 0245 section 6: a user scope takes only what Blit's key signed;
@@ -34591,25 +34653,25 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
         send_problem(client->fd, 403, "Forbidden", "glyph_scope",
                      "An own (unsigned) set is the administrator's and installs into the system scope only; "
                      "a user scope takes signed sets.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (early > content_length) {
         send_problem(client->fd, 400, "Bad Request", "glyph_parts_invalid", "More bytes than Content-Length.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (!blit_glyph_store.ready) {
         char detail[320];
         snprintf(detail, sizeof(detail), "The glyph store is not in use: %s", blit_glyph_store.reason);
         send_problem(client->fd, 503, "Service Unavailable", "glyph_store_unavailable", detail);
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (blit_glyph_store.importing) {
         send_problem(client->fd, 409, "Conflict", "glyph_import_active",
                      "Another glyph set is being imported.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     memcpy(client->glyph_set, path, id_length);
@@ -34619,7 +34681,7 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
     if (!blit_glyph_store_stage(client->glyph_directory, sizeof(client->glyph_directory))) {
         send_problem(client->fd, 507, "Insufficient Storage", "glyph_store_full",
                      "The upload could not be staged in the glyph store.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     client->glyph_active = 1;
@@ -34631,13 +34693,13 @@ static void glyph_upload_begin(BlitRuntime *runtime, int index, const char *head
     if (!glyph_open_part(client)) {
         send_problem(client->fd, 500, "Internal Server Error", "glyph_store_failed",
                      "The upload could not be staged in the glyph store.");
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     send_all(client->fd, "HTTP/1.1 100 Continue\r\n\r\n", strlen("HTTP/1.1 100 Continue\r\n\r\n"));
     if (early > 0 &&
         !glyph_stage_bytes(client, (const unsigned char *)client->request + header_length, early)) {
-        remove_http_client(runtime, index);
+        linger_http_client(runtime, index);
         return;
     }
     if (client->glyph_received == client->glyph_expected) glyph_upload_finish(runtime, index);
@@ -34653,6 +34715,10 @@ static void service_http_client(BlitRuntime *runtime, int index)
 
     if (!client->used)
         return;
+    if (client->lingering) {
+        service_http_linger(runtime, index);
+        return;
+    }
     if (client->response_body != NULL)
         return;
     if (client->update_fd >= 0) {
@@ -34784,7 +34850,7 @@ static void service_http_client(BlitRuntime *runtime, int index)
         if (runtime->auth_token[0] != '\0' &&
             !bearer_token_valid(runtime, client->request)) {
             handle_request(client->fd, runtime, client, client->request);
-            remove_http_client(runtime, index);
+            linger_http_client(runtime, index);
             return;
         }
         client->admitted = 1;
@@ -35534,6 +35600,11 @@ int main(int argc, char **argv)
                     client->settings_wait = 0;
                     remove_http_client(&runtime, i);
                 }
+                continue;
+            }
+            /* Gitea #217: a lingering client's time is its own. */
+            if (client->lingering) {
+                if (now > client->linger_until_us) remove_http_client(&runtime, i);
                 continue;
             }
             /* SR-17: a header block has BLIT_HTTP_HEADER_DEADLINE_US to

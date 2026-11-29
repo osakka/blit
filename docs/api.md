@@ -138,7 +138,12 @@ served at once. Answers sent before a request is
 authorized -- `400` `malformed_request`, `401`, `403` `update_disabled`,
 `501` and `503` `http_capacity` -- carry no `X-Blit-Version` header; every
 other answer does, and `/v1/version` says the same to an authorized client.
-(Security review SR-17 and SR-23.)
+(Security review SR-17 and SR-23.) A request answered from its headers
+while its body may still be arriving -- a `401` before the body, an upload
+refused before a byte is staged -- is not closed at once: Blit shuts its
+side for writing and reads and drops what still arrives, until the client
+closes, 1 MiB, or 2 s, so a client that sent its body without waiting for
+`100 Continue` reads the answer rather than a connection reset (Gitea #217).
 
 A request's fields are the members of its own JSON object. A member of a
 nested object -- a variable of `environment`, a surface's `width`, a cell's
