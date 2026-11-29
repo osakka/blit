@@ -9,6 +9,30 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-11-29: 0.3.142 the emoji glyph set, HTTP refusals drained
+
+- **The `emoji` glyph set (Gitea #214):** Unicode's Emoji 18.0 by name,
+  3,972 names generated from `emoji-test.txt` by the emoji name rule
+  (`tools/fonts/build-emoji-names.py`, with `--check`); a name answers its
+  whole codepoint sequence. It draws nothing new (the colour emoji face
+  already drew every sequence), so there was no preview.
+- **HTTP (Gitea #217):** a request refused from its headers (a glyph upload
+  refused before its body, the pre-auth 401) is answered and its body
+  drained, up to 1 MiB for 2 s, instead of reset; a client still sending
+  reads the answer.
+- **Found by the release suites:** glyph_signature_gate pinned 18 shipped
+  sets; it now reads the count from the registry (19).
+- **Gates:** `gates_all` 220/11, `gates_renderer` 94/1, `gates_renderer-gles`
+  71/0 at 36ed93bc. The Blit Glyphs pane gate (hibr-apps 8be4ef1, Hibr
+  0.99.562) passes against this build, the emoji row listed.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.141; verified (2
+  displays, the login screen up, frames 3 -> 15); 19 sets served, emoji
+  among them.
+- **Published** to hibr-apt (24631be) under HOLD/done with hibr and
+  longwire.
+
 ## 2026-11-29: 0.3.141 glyph sets over the frame channel, system sources (phase 2c)
 
 - **Glyph sets over the frame channel (ADR 0245 phase 2c).** Frame channel
