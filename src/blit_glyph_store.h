@@ -88,6 +88,10 @@
    system's share, first come, first served (section 3). */
 #define BLIT_GLYPH_USERS_SHARE (BLIT_GLYPH_LEDGER_SIZE - BLIT_GLYPH_SYSTEM_QUOTA)
 #define BLIT_GLYPH_USER_BYTES_MAX (64ull << 20)
+/* glyph_system_dirs (2c): at most this many sources, each an absolute path
+   of at most 255 octets; the default, Hibr's system catalogue's place. */
+#define BLIT_GLYPH_SYSTEM_DIRS_MAX 8
+#define BLIT_GLYPH_SYSTEM_DIRS_DEFAULT "/var/lib/hibr/glyphs"
 #define BLIT_GLYPH_UID_MAX 4294967294UL   /* (uid_t)-1 is no uid */
 /* A set's scope as a uid: the system's is this. */
 #define BLIT_GLYPH_SYSTEM_UID (-1L)
@@ -794,7 +798,9 @@ typedef struct {
     char scope[16];             /* system, or user-<uid> */
     long uid;                   /* BLIT_GLYPH_SYSTEM_UID, or the user scope's uid */
     int signed_set;             /* origin catalogue: signed; 0: own */
-    char via[8];                /* http (frame and dir are 2c's) */
+    int verified;               /* its signature verified, at import or at this start */
+    char via[8];                /* http, frame (a session's own import), or dir (a system source) */
+    char source[256];           /* via dir: the system source it came from */
     int loaded;                 /* 1 loaded, 0 refused */
     char reason[200];
     char version[65];
@@ -1004,6 +1010,25 @@ static unsigned char *glyph_read_part(const char *path, size_t max, size_t *leng
     return data;
 }
 
+/* LENGTH bytes of FD from offset 0, by pread, into memory of Blit's own;
+   NULL when it holds fewer. */
+static unsigned char *glyph_read_fd(int fd, size_t length)
+{
+    unsigned char *data = malloc(length ? length : 1);
+    size_t at = 0;
+    if (!data) return NULL;
+    while (at < length) {
+        ssize_t got = pread(fd, data + at, length - at, (off_t)at);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) {
+            free(data);
+            return NULL;
+        }
+        at += (size_t)got;
+    }
+    return data;
+}
+
 static int glyph_write_file(const char *path, const void *data, size_t length)
 {
     size_t written = 0;
@@ -1061,6 +1086,7 @@ static int glyph_set_verify(FT_Library library, const char *keys_directory, unsi
             lengths[BLIT_GLYPH_PART_SIGNATURE] != BLIT_GLYPH_SIGNATURE_BYTES)
             return glyph_fail(r, 422, "glyph_signature_invalid",
                               "the manifest is over 512 bytes, or the signature is not 64 bytes");
+        set->verified = 0;
         if (!blit_release_verify_directory(keys_directory, 1, parts[BLIT_GLYPH_PART_SIGNATURE],
                                            (const char *)parts[BLIT_GLYPH_PART_MANIFEST],
                                            lengths[BLIT_GLYPH_PART_MANIFEST], matched,
@@ -1068,6 +1094,7 @@ static int glyph_set_verify(FT_Library library, const char *keys_directory, unsi
             return glyph_fail(r, 422, "glyph_signature_invalid", keys == 0 ?
                               "no release key is installed; nothing can be verified" :
                               "the signature does not verify under any release key");
+        set->verified = 1;
         if (!blit_glyph_manifest_parse((const char *)parts[BLIT_GLYPH_PART_MANIFEST],
                                        lengths[BLIT_GLYPH_PART_MANIFEST], &manifest))
             return glyph_fail(r, 422, "glyph_manifest_invalid",
@@ -1230,6 +1257,7 @@ static char *glyph_record_json(const BlitGlyphInstalled *set, size_t *length)
         RECORD_APPEND("%s\"%s\"", i ? "," : "", set->retired[i]);
     RECORD_APPEND("],\"install\":{\"scope\":\"%s\",", set->uid < 0 ? "system" : "user");
     if (set->uid >= 0) RECORD_APPEND("\"uid\":%ld,", set->uid);
+    if (set->source[0]) RECORD_APPEND("\"source\":\"%s\",", set->source);
     RECORD_APPEND("\"origin\":\"%s\",\"via\":\"%s\",\"verified\":%s,"
                   "\"release\":\"%s\",\"licence\":\"%s\",\"glyphs\":%lu,\"bytes\":%lu,\"installed\":%lld},"
                   "\"parts\":{", set->signed_set ? "catalogue" : "own", set->via,
@@ -1253,6 +1281,7 @@ static char *glyph_record_json(const BlitGlyphInstalled *set, size_t *length)
 /* What start needs back from record.json: origin, via, when, and the
    parts' hashes (an own set is checked against them). */
 static int glyph_record_read(const char *text, size_t length, int *signed_set, char *via, size_t via_capacity,
+                             char *source, size_t source_capacity,
                              long long *installed, char parts[BLIT_GLYPH_PART_COUNT][65])
 {
     GlyphJson j = {text, text + length, 0};
@@ -1261,6 +1290,7 @@ static int glyph_record_read(const char *text, size_t length, int *signed_set, c
     for (p = 0; p < BLIT_GLYPH_PART_COUNT; ++p) parts[p][0] = '\0';
     *installed = 0;
     via[0] = '\0';
+    source[0] = '\0';
     while (gj_member(&j, &first, key, sizeof(key))) {
         if (strcmp(key, "install") == 0) {
             int inner = 1;
@@ -1268,6 +1298,7 @@ static int glyph_record_read(const char *text, size_t length, int *signed_set, c
                 if (strcmp(key, "origin") == 0 && gj_string(&j, value, sizeof(value)))
                     origin = strcmp(value, "catalogue") == 0 ? 1 : strcmp(value, "own") == 0 ? 0 : -1;
                 else if (strcmp(key, "via") == 0) gj_string(&j, via, via_capacity);
+                else if (strcmp(key, "source") == 0) gj_string(&j, source, source_capacity);
                 else if (strcmp(key, "installed") == 0) {
                     long value_count = 0;
                     const char *start = (gj_peek(&j), j.p);
@@ -1294,7 +1325,10 @@ static int glyph_record_read(const char *text, size_t length, int *signed_set, c
             gj_skip(&j, 1);
         }
     }
-    if (j.failed || origin < 0 || strcmp(via, "http") != 0) return 0;
+    if (j.failed || origin < 0 ||
+        (strcmp(via, "http") != 0 && strcmp(via, "frame") != 0 && strcmp(via, "dir") != 0) ||
+        (strcmp(via, "dir") == 0) != (source[0] != '\0'))
+        return 0;
     *signed_set = origin;
     return 1;
 }
@@ -1464,7 +1498,8 @@ static BlitGlyphInstalled *glyph_store_load_set(BlitGlyphStore *st, long uid, co
     glyph_path(path, sizeof(path), directory, "record.json", NULL);
     record = glyph_read_part(path, BLIT_GLYPH_RECORD_MAX, &record_length, &missing);
     if (!record || !glyph_record_read((const char *)record, record_length, &set->signed_set, set->via,
-                                      sizeof(set->via), &set->installed, expected)) {
+                                      sizeof(set->via), set->source, sizeof(set->source),
+                                      &set->installed, expected)) {
         glyph_fail(&r, 422, "glyph_record_invalid", "record.json is missing or not Blit's");
         goto done;
     }
@@ -1731,6 +1766,12 @@ typedef struct {
     char id[BLIT_GLYPH_SET_ID_MAX + 1];
     long uid;                       /* BLIT_GLYPH_SYSTEM_UID, or the user scope's */
     unsigned long user_quota;       /* glyph_user_quota when it began */
+    char via[8];                    /* http, frame or dir */
+    char source[256];               /* via dir: the system source */
+    /* The parts as descriptors (a frame's sealed memfds, a system source's
+       files opened beside its checked directory), read with pread on the
+       worker; -1 where the part is a file in upload_directory or absent. */
+    int part_fds[BLIT_GLYPH_PART_COUNT];
     char upload_directory[PATH_MAX];
     BlitGlyphUpload upload;
     struct timespec started;
@@ -1757,10 +1798,13 @@ static void blit_glyph_import_begin(BlitGlyphImport *job, long uid, const char *
                                     const char *upload_directory, const BlitGlyphUpload *upload,
                                     unsigned long user_quota)
 {
+    int p;
     memset(job, 0, sizeof(*job));
     snprintf(job->id, sizeof(job->id), "%s", id);
     job->uid = uid;
     job->user_quota = user_quota;
+    snprintf(job->via, sizeof(job->via), "http");
+    for (p = 0; p < BLIT_GLYPH_PART_COUNT; ++p) job->part_fds[p] = -1;
     snprintf(job->upload_directory, sizeof(job->upload_directory), "%s", upload_directory);
     job->upload = *upload;
     job->ledger_size = blit_glyph_store.ledger.size;
@@ -1802,7 +1846,8 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     glyph_scope_name(job->uid, set->scope, sizeof(set->scope));
     if (job->uid < 0) snprintf(scope_label, sizeof(scope_label), "the system scope");
     else snprintf(scope_label, sizeof(scope_label), "uid %ld's scope", job->uid);
-    snprintf(set->via, sizeof(set->via), "http");
+    snprintf(set->via, sizeof(set->via), "%s", job->via);
+    snprintf(set->source, sizeof(set->source), "%s", job->source);
     set->signed_set = upload->present[BLIT_GLYPH_PART_MANIFEST] || upload->present[BLIT_GLYPH_PART_SIGNATURE];
     /* Section 6: into a user scope only what Blit's key signed; the
        administrator's own unsigned set is the system's. The server refuses
@@ -1816,13 +1861,23 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     for (p = 0; p < BLIT_GLYPH_PART_COUNT; ++p) {
         char transport[65];
         if (!upload->present[p]) continue;
-        glyph_path(path, sizeof(path), job->upload_directory, blit_glyph_part_names[p], NULL);
-        parts[p] = glyph_read_part(path, blit_glyph_part_max[p], &lengths[p], &missing_part);
+        if (job->part_fds[p] >= 0) {
+            /* Read once, by pread, into Blit's own memory: the length the
+               loop checked (fstat), and nothing past it. */
+            parts[p] = glyph_read_fd(job->part_fds[p], upload->lengths[p]);
+            lengths[p] = parts[p] ? upload->lengths[p] : 0;
+        } else {
+            glyph_path(path, sizeof(path), job->upload_directory, blit_glyph_part_names[p], NULL);
+            parts[p] = glyph_read_part(path, blit_glyph_part_max[p], &lengths[p], &missing_part);
+        }
         if (!parts[p] || lengths[p] != upload->lengths[p]) {
-            glyph_fail(r, 500, "glyph_store_failed", "the staged %s part could not be read back",
+            glyph_fail(r, 500, "glyph_store_failed", "the %s part could not be read",
                        blit_glyph_part_names[p]);
             goto done;
         }
+        /* The transport's check: an HTTP upload states each part's hash in
+           its header; a descriptor has no transport to check. */
+        if (!upload->sha256[p][0]) continue;
         blit_sha256_hex(parts[p], lengths[p], transport);
         if (strcmp(transport, upload->sha256[p]) != 0) {
             glyph_fail(r, 422, "glyph_hash_mismatch",
@@ -1855,6 +1910,15 @@ static int blit_glyph_import_prepare(BlitGlyphImport *job)
     job->missing = missing;
     if (!glyph_set_codepoints(&st->ledger, set, 1, missing, &missing_count, r)) goto done;
     old = blit_glyph_store_find(set->scope, id, strlen(id));
+    if (old && strcmp(job->via, "http") != 0 && strcmp(old->via, job->via) != 0) {
+        /* Section 5: a set the administrator imported over HTTP is never
+           replaced by a session's import or a system source, nor one a
+           session imported by a source. */
+        glyph_fail(r, 403, "glyph_scope", "%s in %s was imported %s; only the same way may replace it",
+                   id, scope_label, strcmp(old->via, "http") == 0 ? "over HTTP by the administrator" :
+                   strcmp(old->via, "dir") == 0 ? "from a system source" : "by a session");
+        goto done;
+    }
     sets_in_scope = (int)glyph_scope_sets(st, set->scope, &bytes, id);
     if (!old && (sets_in_scope >= BLIT_GLYPH_SETS_PER_SCOPE || st->count >= BLIT_GLYPH_SETS_MAX)) {
         glyph_fail(r, 507, "glyph_store_full", "%s holds its 64 sets (1024 in all)", scope_label);

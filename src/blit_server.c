@@ -1046,6 +1046,7 @@ typedef struct {
     uid_t uid;  /* the peer's, from SO_PEERCRED at the connect and the hello */
     uint64_t accepted_us;  /* SR-17: the hello is due within 2 s of this */
     unsigned long long serial;  /* which connection, for a dmabuf's FRAME release */
+    int version;  /* the hello's: 5, or 6 (ADR 0245 phase 2c: GLYPHS) */
     int hud_on;   /* the last HUD1 sent */
     /* ADR 0228: this channel's input routes to blit-compositor's input
        sockets, one per image it named in an accepted `INPUT sock`, the rest NULL
@@ -1528,6 +1529,12 @@ typedef struct {
        ledger's life, 0 through BLIT_GLYPH_USER_QUOTA (the default). */
     unsigned long glyph_user_quota;
     int glyph_user_quota_configured;
+    /* ADR 0245 phase 2c: the system sources a rescan reads; the setting,
+       else BLIT_GLYPH_SYSTEM_DIRS (colon-separated, empty for none; for
+       gates), else /var/lib/hibr/glyphs. */
+    char glyph_system_dirs[BLIT_GLYPH_SYSTEM_DIRS_MAX][256];
+    int glyph_system_dir_count;
+    int glyph_system_dirs_configured;
     uint32_t animation_due;
     uint64_t animation_next_us[BLIT_MAX_DISPLAYS];
     /* When each output last presented anything, read from its KMS present
@@ -19638,9 +19645,11 @@ static void glyph_install_json(const BlitGlyphInstalled *set, char *body, size_t
 {
     json_appendf(body, capacity, used, "{\"scope\":\"%s\",", set->uid < 0 ? "system" : "user");
     if (set->uid >= 0) json_appendf(body, capacity, used, "\"uid\":%ld,", set->uid);
+    /* glyph_system_dir_valid's characters: written as it is. */
+    if (set->source[0]) json_appendf(body, capacity, used, "\"source\":\"%s\",", set->source);
     json_appendf(body, capacity, used,
         "\"origin\":\"%s\",\"via\":\"%s\",\"verified\":%s,\"state\":\"%s\"",
-        set->signed_set ? "catalogue" : "own", set->via, set->signed_set ? "true" : "false",
+        set->signed_set ? "catalogue" : "own", set->via, set->verified ? "true" : "false",
         set->loaded ? "loaded" : "refused");
     if (!set->loaded) {
         char escaped[512];
@@ -19717,15 +19726,17 @@ static void glyph_name_json(const BlitGlyphName *name, char *body, size_t capaci
                      name->tile[0], name->tile[1], name->tile[2], name->tile[3]);
 }
 
+/* Nothing of the request is echoed: a value that did not parse is never
+   written back (glyph sets section 8). One fixed text. */
+#define GLYPH_MALFORMED_DETAIL \
+        "A set id is 1-32 octets of a-z, 0-9 and single hyphens, starting with a letter; " \
+        "a name is 1-96 octets of a-z, 0-9, hyphen and underscore, starting with a letter or " \
+        "a digit. A listing takes after (a name) and limit (1-128), each at most once; " \
+        "a lookup takes no query."
+
 static void glyph_query_malformed(int fd)
 {
-    /* Nothing of the request is echoed: a value that did not parse is
-       never written back (glyph sets section 8). */
-    send_problem(fd, 400, "Bad Request", "malformed_query",
-        "A set id is 1-32 octets of a-z, 0-9 and single hyphens, starting with a letter; "
-        "a name is 1-96 octets of a-z, 0-9, hyphen and underscore, starting with a letter or "
-        "a digit. A listing takes after (a name) and limit (1-128), each at most once; "
-        "a lookup takes no query.");
+    send_problem(fd, 400, "Bad Request", "malformed_query", GLYPH_MALFORMED_DETAIL);
 }
 
 /* GET /v1/fonts/sets[/{set}[/{name}]]: rest is the path after /v1/fonts/sets.
@@ -19733,13 +19744,53 @@ static void glyph_query_malformed(int fd)
    a lookup is a binary search in the table read at start. Each form takes
    session=<id> (ADR 0245 section 8): the answer is that session's view of
    the installed sets; without it, the system view. */
-static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, char *body, size_t capacity)
+/* Where a glyph-set answer goes (ADR 0245): an HTTP client's fd (fd >= 0,
+   sent at once), or kept -- status, content type and the body in body --
+   for the frame channel's GLYPHS reply, so the two give the same answer
+   from the same function. */
+typedef struct {
+    int fd;
+    int status;
+    const char *content_type;
+    char *body;
+    size_t capacity;
+} GlyphAnswer;
+
+static void glyph_answer_send(GlyphAnswer *a, int status, const char *reason, const char *content_type)
 {
+    a->status = status;
+    a->content_type = content_type;
+    if (a->fd >= 0) send_http(a->fd, status, reason, content_type, a->body);
+}
+
+static void glyph_answer_problem(GlyphAnswer *a, int status, const char *reason, const char *code,
+                                 const char *detail)
+{
+    char escaped[768];
+    json_escape(detail != NULL ? detail : "", escaped, sizeof(escaped));
+    snprintf(a->body, a->capacity,
+             "{\"type\":\"about:blank\",\"title\":\"%s\",\"status\":%d,\"code\":\"%s\",\"detail\":\"%s\"}",
+             reason, status, code, escaped);
+    glyph_answer_send(a, status, reason, "application/problem+json");
+}
+
+static void glyph_answer_malformed(GlyphAnswer *a)
+{
+    glyph_answer_problem(a, 400, "Bad Request", "malformed_query", GLYPH_MALFORMED_DETAIL);
+}
+
+static void font_sets_answer(BlitRuntime *runtime, const BlitGlyphView *fixed_view, int view_fixed,
+                             const char *rest, GlyphAnswer *a)
+{
+    char *body = a->body;
+    size_t capacity = a->capacity;
     const char *id = rest + 1, *end, *question = strchr(rest, '?');
     const BlitGlyphSet *set;
     const BlitGlyphView *view = NULL;
     size_t used = 0, n, path_length = question ? (size_t)(question - rest) : strlen(rest);
     int page_query = 0;
+
+    if (view_fixed) view = fixed_view;
 
     if (question) {
         /* session= is any form's; the rest (after, limit) a page's, read
@@ -19747,21 +19798,22 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
         const char *q = question + 1;
         int seen_session = 0;
         if (*q == '\0') {
-            glyph_query_malformed(fd);
+            glyph_answer_malformed(a);
             return;
         }
         while (*q) {
             const char *amp = strchr(q, '&');
             size_t length = amp ? (size_t)(amp - q) : strlen(q);
-            if (length > 8 && length <= 28 && strncmp(q, "session=", 8) == 0 && !seen_session) {
+            if (length > 8 && length <= 28 && strncmp(q, "session=", 8) == 0 && !seen_session &&
+                !view_fixed) {
                 BlitSession *session;
                 if (strspn(q + 8, "0123456789") < length - 8 || q[8] == '0') {
-                    glyph_query_malformed(fd);
+                    glyph_answer_malformed(a);
                     return;
                 }
                 session = find_session_id(runtime, strtoull(q + 8, NULL, 10));
                 if (session == NULL) {
-                    send_problem(fd, 404, "Not Found", "session_not_found", "The terminal session does not exist.");
+                    glyph_answer_problem(a, 404, "Not Found", "session_not_found", "The terminal session does not exist.");
                     return;
                 }
                 view = session_glyph_view(session);
@@ -19771,30 +19823,30 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
             }
             q = amp ? amp + 1 : q + length;
             if (amp && *q == '\0') {
-                glyph_query_malformed(fd);
+                glyph_answer_malformed(a);
                 return;
             }
         }
     }
     if (path_length == 0) {
         if (page_query) {
-            glyph_query_malformed(fd);
+            glyph_answer_malformed(a);
             return;
         }
         json_appendf(body, capacity, &used, "{\"sets\":[");
         glyph_sets_json(view, body, capacity, &used);
         json_appendf(body, capacity, &used, "]}");
-        send_http(fd, 200, "OK", "application/json", body);
+        glyph_answer_send(a, 200, "OK", "application/json");
         return;
     }
     if (*rest != '/') {
-        glyph_query_malformed(fd);
+        glyph_answer_malformed(a);
         return;
     }
     end = id + strcspn(id, "/?");
     n = (size_t)(end - id);
     if (!blit_glyph_set_id_valid(id, n)) {
-        glyph_query_malformed(fd);
+        glyph_answer_malformed(a);
         return;
     }
     if ((set = blit_glyph_set_find_view(view, id, n)) == NULL) {
@@ -19806,11 +19858,11 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
                names answer the same. */
             snprintf(detail, sizeof(detail),
                      "The glyph set %.*s was uninstalled; its codepoints are kept for it if it returns.", (int)n, id);
-            send_problem(fd, 410, "Gone", "uninstalled", detail);
+            glyph_answer_problem(a, 410, "Gone", "uninstalled", detail);
             return;
         }
         snprintf(detail, sizeof(detail), "This terminal serves no glyph set %.*s.", (int)n, id);
-        send_problem(fd, 404, "Not Found", "unknown_set", detail);
+        glyph_answer_problem(a, 404, "Not Found", "unknown_set", detail);
         return;
     }
     if (*end == '/') {
@@ -19818,14 +19870,14 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
         const BlitGlyphName *record;
         size_t length = (size_t)(rest + path_length - name);
         if (page_query || !blit_glyph_name_valid(name, length)) {
-            glyph_query_malformed(fd);
+            glyph_answer_malformed(a);
             return;
         }
         if ((record = blit_glyph_name_find(set, name, length)) == NULL) {
             char detail[192];
             snprintf(detail, sizeof(detail), "The glyph set %s has no name %.*s, and never had.", set->id,
                      (int)length, name);
-            send_problem(fd, 404, "Not Found", "unknown_name", detail);
+            glyph_answer_problem(a, 404, "Not Found", "unknown_name", detail);
             return;
         }
         if (record->flags & BLIT_GLYPH_FLAG_RETIRED) {
@@ -19838,14 +19890,14 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
                 set->id, blit_glyph_name_text(record), set->id, blit_glyph_set_version(set));
             glyph_name_json(record, body, capacity, &used);
             json_appendf(body, capacity, &used, "}");
-            send_http(fd, 410, "Gone", "application/problem+json", body);
+            glyph_answer_send(a, 410, "Gone", "application/problem+json");
             return;
         }
         json_appendf(body, capacity, &used, "{\"set\":\"%s\",\"scope\":\"%s\",\"version\":\"%s\",",
                      set->id, set->scope, blit_glyph_set_version(set));
         glyph_name_json(record, body, capacity, &used);
         json_appendf(body, capacity, &used, "}");
-        send_http(fd, 200, "OK", "application/json", body);
+        glyph_answer_send(a, 200, "OK", "application/json");
         return;
     }
     {
@@ -19870,16 +19922,16 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
                 seen_limit = 1;
                 limit = strtol(query + 6, NULL, 10);
                 if (limit < 1 || limit > BLIT_GLYPH_PAGE_MAX) {
-                    glyph_query_malformed(fd);
+                    glyph_answer_malformed(a);
                     return;
                 }
             } else {
-                glyph_query_malformed(fd);
+                glyph_answer_malformed(a);
                 return;
             }
             query = amp ? amp + 1 : NULL;
             if (amp && *query == '\0') {
-                glyph_query_malformed(fd);
+                glyph_answer_malformed(a);
                 return;
             }
         }
@@ -19906,12 +19958,25 @@ static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, c
             if (!(blit_glyph_sets.names[index].flags & (BLIT_GLYPH_FLAG_DEPRECATED | BLIT_GLYPH_FLAG_RETIRED)))
                 break;
         json_appendf(body, capacity, &used, "],\"more\":%s}", index < set->end ? "true" : "false");
-        send_http(fd, 200, "OK", "application/json", body);
+        glyph_answer_send(a, 200, "OK", "application/json");
     }
 }
 
-static void glyph_sets_changed(BlitRuntime *runtime);
+static void font_sets_response(BlitRuntime *runtime, int fd, const char *rest, char *body, size_t capacity)
+{
+    GlyphAnswer a;
+    a.fd = fd;
+    a.status = 0;
+    a.content_type = NULL;
+    a.body = body;
+    a.capacity = capacity;
+    font_sets_answer(runtime, NULL, 0, rest, &a);
+}
+
+static void glyph_sets_changed(BlitRuntime *runtime, long uid);
 static void glyph_send_result(int fd, const BlitGlyphResult *r);
+static int glyph_rescan_request(BlitRuntime *runtime, int http_index, unsigned long long frame_serial,
+                                const char *req);
 
 /* The scope a path after /v1/fonts/glyphs names -- /system/ or
    /users/{uid}/ -- as a uid (BLIT_GLYPH_SYSTEM_UID for system), and where
@@ -20019,7 +20084,7 @@ static void fonts_glyphs_response(BlitRuntime *runtime, int fd, const char *meth
                 snprintf(detail, sizeof(detail), "%s removed from %s", name, scope_text);
                 diagnostic_log(runtime, "info", "glyph_set_removed", detail);
             }
-            glyph_sets_changed(runtime);
+            glyph_sets_changed(runtime, uid);
             if (uid < 0)
                 snprintf(body, capacity, "{\"set\":\"%s\",\"scope\":\"system\",\"removed\":true}", name);
             else
@@ -23602,6 +23667,49 @@ static void settings_copy_unseen(BlitRuntime *runtime, const char *section,
     }
 }
 
+/* A glyph_system_dirs entry: an absolute path of at most 255 octets of
+   a-z, A-Z, 0-9, '/', '.', '_' and '-', no "..", no empty component; so it
+   is written into JSON and the log as it is. */
+static int glyph_system_dir_valid(const char *path)
+{
+    size_t n = strlen(path), i;
+    if (n < 2 || n > 255 || path[0] != '/' || strstr(path, "..") || strstr(path, "//")) return 0;
+    for (i = 0; i < n; ++i)
+        if (!((path[i] >= 'a' && path[i] <= 'z') || (path[i] >= 'A' && path[i] <= 'Z') ||
+              (path[i] >= '0' && path[i] <= '9') || path[i] == '/' || path[i] == '.' ||
+              path[i] == '_' || path[i] == '-'))
+            return 0;
+    return 1;
+}
+
+/* glyph_system_dirs when the document is silent: BLIT_GLYPH_SYSTEM_DIRS
+   (for gates: colon-separated, empty for none), else the default. */
+static void glyph_system_dirs_default(BlitRuntime *runtime)
+{
+    const char *env = getenv("BLIT_GLYPH_SYSTEM_DIRS");
+    runtime->glyph_system_dir_count = 0;
+    runtime->glyph_system_dirs_configured = 0;
+    if (env == NULL) {
+        snprintf(runtime->glyph_system_dirs[0], sizeof(runtime->glyph_system_dirs[0]), "%s",
+                 BLIT_GLYPH_SYSTEM_DIRS_DEFAULT);
+        runtime->glyph_system_dir_count = 1;
+        return;
+    }
+    while (*env && runtime->glyph_system_dir_count < BLIT_GLYPH_SYSTEM_DIRS_MAX) {
+        const char *colon = strchr(env, ':');
+        size_t n = colon ? (size_t)(colon - env) : strlen(env);
+        char path[256];
+        if (n > 0 && n < sizeof(path)) {
+            memcpy(path, env, n);
+            path[n] = '\0';
+            if (glyph_system_dir_valid(path))
+                snprintf(runtime->glyph_system_dirs[runtime->glyph_system_dir_count++],
+                         sizeof(runtime->glyph_system_dirs[0]), "%s", path);
+        }
+        env = colon ? colon + 1 : env + n;
+    }
+}
+
 static void settings_copy_unseen_server(BlitRuntime *runtime, char *out,
                                         size_t capacity, size_t *used,
                                         int *first)
@@ -23611,7 +23719,7 @@ static void settings_copy_unseen_server(BlitRuntime *runtime, char *out,
         "kms_async_pageflip", "expect_desktop", "shutdown_key", "kms_compositor",
         "kms_frame_timing", "effects_animation_hz", "restart_after_update",
         "graphics_session_budget_mib", "graphics_server_budget_mib",
-        "graphics_texture_budget_mib", "glyph_user_quota"
+        "graphics_texture_budget_mib", "glyph_user_quota", "glyph_system_dirs"
     };
     const char *cursor = json_key_cursor(runtime->settings_document, "server");
     char key[64];
@@ -24594,6 +24702,14 @@ static size_t settings_build(BlitRuntime *runtime, char *out, size_t capacity,
                      first ? "" : ",", runtime->glyph_user_quota);
         first = 0;
     }
+    if (runtime->glyph_system_dirs_configured) {
+        int d;
+        json_appendf(out, capacity, &used, "%s\"glyph_system_dirs\":[", first ? "" : ",");
+        for (d = 0; d < runtime->glyph_system_dir_count; ++d)
+            json_appendf(out, capacity, &used, "%s\"%s\"", d ? "," : "", runtime->glyph_system_dirs[d]);
+        json_appendf(out, capacity, &used, "]");
+        first = 0;
+    }
     /* ADR 0226: the picture budgets, in MiB, when the document sets them. */
     {
         static const char *const names[] = {
@@ -25258,6 +25374,23 @@ static void settings_apply_server(BlitRuntime *runtime)
             }
         }
         {
+            /* ADR 0245 phase 2c: read at the next rescan. */
+            char pool_bytes[BLIT_GLYPH_SYSTEM_DIRS_MAX * 260];
+            JsonStringPool pool = { pool_bytes, sizeof(pool_bytes), 0 };
+            char *dirs[BLIT_GLYPH_SYSTEM_DIRS_MAX];
+            int count = json_string_array(server, "glyph_system_dirs", &pool, dirs, BLIT_GLYPH_SYSTEM_DIRS_MAX), d;
+            if (count >= 0 && json_key_cursor(server, "glyph_system_dirs") != NULL) {
+                for (d = 0; d < count; ++d)
+                    if (!glyph_system_dir_valid(dirs[d])) break;
+                if (d == count) {
+                    for (d = 0; d < count; ++d)
+                        snprintf(runtime->glyph_system_dirs[d], sizeof(runtime->glyph_system_dirs[d]), "%s", dirs[d]);
+                    runtime->glyph_system_dir_count = count;
+                    runtime->glyph_system_dirs_configured = 1;
+                }
+            }
+        }
+        {
             /* ADR 0245: the next user-scope import is held to it. */
             int quota;
             if (json_int(server, "glyph_user_quota", &quota) && quota >= 0 &&
@@ -25369,6 +25502,15 @@ static int settings_server_backend_valid(const char *document)
             (!json_int(server, "effects_animation_hz", &hz) ||
              hz < BLIT_ANIMATION_MIN_HZ || hz > BLIT_ANIMATION_MAX_HZ))
             return 0;
+    }
+    if (json_key_cursor(server, "glyph_system_dirs") != NULL) {
+        char pool_bytes[BLIT_GLYPH_SYSTEM_DIRS_MAX * 260];
+        JsonStringPool pool = { pool_bytes, sizeof(pool_bytes), 0 };
+        char *dirs[BLIT_GLYPH_SYSTEM_DIRS_MAX];
+        int count = json_string_array(server, "glyph_system_dirs", &pool, dirs, BLIT_GLYPH_SYSTEM_DIRS_MAX), d;
+        if (count < 0) return 0;
+        for (d = 0; d < count; ++d)
+            if (!glyph_system_dir_valid(dirs[d])) return 0;
     }
     if (json_key_cursor(server, "glyph_user_quota") != NULL) {
         int quota;
@@ -25536,9 +25678,19 @@ static void settings_json(BlitRuntime *runtime, char *body, size_t capacity)
     char environment_value[512];
     char hud[256];
     char animation_hz[16];
+    char glyph_dirs_json[BLIT_GLYPH_SYSTEM_DIRS_MAX * 260 + 4];
     const char *backend_env = getenv("BLIT_DISPLAY_BACKEND");
     int restart_required;
 
+    {
+        size_t dirs_used = 0;
+        int d;
+        dirs_used += (size_t)snprintf(glyph_dirs_json, sizeof(glyph_dirs_json), "[");
+        for (d = 0; d < runtime->glyph_system_dir_count; ++d)
+            dirs_used += (size_t)snprintf(glyph_dirs_json + dirs_used, sizeof(glyph_dirs_json) - dirs_used,
+                                          "%s\"%s\"", d ? "," : "", runtime->glyph_system_dirs[d]);
+        snprintf(glyph_dirs_json + dirs_used, sizeof(glyph_dirs_json) - dirs_used, "]");
+    }
     /* ADR 0188: the setting; each output's rate is in its diagnostics. */
     if (runtime->effects_animation_hz > 0)
         snprintf(animation_hz, sizeof(animation_hz), "%d", runtime->effects_animation_hz);
@@ -25574,7 +25726,7 @@ static void settings_json(BlitRuntime *runtime, char *body, size_t capacity)
                  "\"configuration_valid\":%s},"
                  "\"kms_async_pageflip\":%s,\"kms_compositor\":\"%s\","
                  "\"kms_frame_timing\":\"%s\",\"effects_animation_hz\":%s,"
-                 "\"glyph_user_quota\":%lu,"
+                 "\"glyph_user_quota\":%lu,\"glyph_system_dirs\":%s,"
                  "\"graphics_session_budget_mib\":%llu,"
                  "\"graphics_server_budget_mib\":%llu,"
                  "\"graphics_texture_budget_mib\":%llu,"
@@ -25608,7 +25760,7 @@ static void settings_json(BlitRuntime *runtime, char *body, size_t capacity)
                  runtime->kms_async_pageflip ? "true" : "false",
                  runtime->kms_compositor_gles ? "gles" : "cpu",
                  runtime->kms_frame_timing_immediate ? "immediate" : "late",
-                 animation_hz, runtime->glyph_user_quota,
+                 animation_hz, runtime->glyph_user_quota, glyph_dirs_json,
                  graphics_session_limit() >> 20, graphics_server_limit() >> 20,
                  graphics_texture_limit() >> 20,
                  runtime->restart_after_update_manual ? "manual" : "at-login-screen",
@@ -25735,6 +25887,7 @@ static int settings_reset(BlitRuntime *runtime, int remove_file)
     runtime->effects_animation_hz_configured = 0;
     runtime->glyph_user_quota = BLIT_GLYPH_USER_QUOTA;
     runtime->glyph_user_quota_configured = 0;
+    glyph_system_dirs_default(runtime);
     graphics_memory.session_limit = 0;
     graphics_memory.server_limit = 0;
     graphics_memory.texture_limit = 0;
@@ -26280,6 +26433,16 @@ static void handle_request(int fd, BlitRuntime *runtime,
     }
     if (strcmp(path, "/v1/input/arabizi/convert") == 0 && strcmp(method, "POST") == 0) {
         arabizi_convert_response(fd, payload, body, sizeof(body));
+        return;
+    }
+    if (strcmp(path, "/v1/fonts/glyphs/rescan") == 0) {
+        /* ADR 0245 phase 2c: the system sources read again; answered when
+           the run that includes this request is over. */
+        if (strcmp(method, "POST") != 0)
+            send_problem(fd, 405, "Method Not Allowed", "method_not_allowed",
+                         "This gateway route does not support the requested method.");
+        else
+            glyph_rescan_request(runtime, (int)(client - runtime->http_clients), 0, NULL);
         return;
     }
     if (strncmp(path, "/v1/fonts/glyphs", 16) == 0 && (path[16] == '\0' || path[16] == '/')) {
@@ -27305,7 +27468,7 @@ static void handle_request(int fd, BlitRuntime *runtime,
             }
             if (!settings_server_backend_valid(document)) {
                 send_problem(fd, 400, "Bad Request", "invalid_settings_server",
-                             "server.display_backend must be kms, server.kms_compositor cpu or gles, server.kms_frame_timing late or immediate, server.effects_animation_hz auto or 10 through 240, server.glyph_user_quota 0 through 8192, server.graphics_session_budget_mib, graphics_server_budget_mib and graphics_texture_budget_mib 1 through 65536, and server.restart_after_update at-login-screen or manual.");
+                             "server.display_backend must be kms, server.kms_compositor cpu or gles, server.kms_frame_timing late or immediate, server.effects_animation_hz auto or 10 through 240, server.glyph_user_quota 0 through 8192, server.glyph_system_dirs up to 8 absolute paths of a-z, A-Z, 0-9, '/', '.', '_' and '-' (no '..'), server.graphics_session_budget_mib, graphics_server_budget_mib and graphics_texture_budget_mib 1 through 65536, and server.restart_after_update at-login-screen or manual.");
                 return;
             }
             if (!settings_server_layout(document, &requested_columns,
@@ -34013,10 +34176,16 @@ static void service_update_upload(BlitRuntime *runtime, BlitHttpClient *client)
 
 /* After any change to what installed sets draw: every raster forgets that
    block, the GLES atlas empties, and every cell is drawn again. */
-static void glyph_sets_changed(BlitRuntime *runtime)
+static void frame_glyphs_changed(BlitRuntime *runtime, long uid);
+
+/* What installed sets draw changed (scope UID's: BLIT_GLYPH_SYSTEM_UID
+   for the system's): the caches, every surface drawn again, and the
+   version 6 connections whose view it touched told (GLYPHS changed). */
+static void glyph_sets_changed(BlitRuntime *runtime, long uid)
 {
     int i;
     blit_raster_installed_changed();
+    frame_glyphs_changed(runtime, uid);
     for (i = 0; i < BLIT_MAX_SESSIONS; ++i) {
         BlitSurface *surface;
         if (!runtime->sessions[i].used) continue;
@@ -34029,14 +34198,11 @@ static void glyph_sets_changed(BlitRuntime *runtime)
     runtime->render_pending = 1;
 }
 
+static const char *glyph_result_reason(int status);
+
 static void glyph_send_result(int fd, const BlitGlyphResult *r)
 {
-    const char *reason = r->status == 400 ? "Bad Request" : r->status == 403 ? "Forbidden" :
-        r->status == 404 ? "Not Found" : r->status == 409 ? "Conflict" :
-        r->status == 413 ? "Payload Too Large" : r->status == 422 ? "Unprocessable Entity" :
-        r->status == 501 ? "Not Implemented" : r->status == 503 ? "Service Unavailable" :
-        r->status == 507 ? "Insufficient Storage" : "Internal Server Error";
-    send_problem(fd, r->status, reason, r->code, r->detail);
+    send_problem(fd, r->status, glyph_result_reason(r->status), r->code, r->detail);
 }
 
 /* X-Blit-Glyph-Parts: <part>=<length>:<sha256> ..., the parts in the order
@@ -34143,17 +34309,52 @@ static int glyph_stage_bytes(BlitHttpClient *client, const unsigned char *data, 
    thread says it is done through NOTIFY (blit_glyph_import_commit: the
    swap and the answer). One import at a time (409 glyph_import_active),
    and no removal meanwhile, so nothing changes what the worker reads. */
+/* Who waits for the import's answer: an HTTP client (CLIENT), a frame
+   connection (2c: by its serial, since its slot may be reused, and the
+   request number it gave), the rescan, or nobody once it went. */
+enum { GLYPH_REQUESTER_NONE, GLYPH_REQUESTER_HTTP, GLYPH_REQUESTER_FRAME, GLYPH_REQUESTER_RESCAN };
+
 static struct {
     int running;                /* the worker holds JOB */
     pthread_t thread;
     int notify[2];              /* the worker's "done", for select */
-    int client;                 /* the waiting client; -1 once it went */
+    int kind;                   /* GLYPH_REQUESTER_* */
+    int client;                 /* HTTP: the waiting client; -1 once it went */
+    unsigned long long frame_serial;
+    char frame_req[12];
     BlitGlyphImport job;
 } glyph_import = {.notify = {-1, -1}, .client = -1};
 
+static void glyph_rescan_detach(int index);
+
 static void glyph_import_detach(int index)
 {
-    if (glyph_import.client == index) glyph_import.client = -1;
+    if (glyph_import.kind == GLYPH_REQUESTER_HTTP && glyph_import.client == index) glyph_import.client = -1;
+    glyph_rescan_detach(index);
+}
+
+static const char *glyph_result_reason(int status)
+{
+    return status == 400 ? "Bad Request" : status == 403 ? "Forbidden" :
+        status == 404 ? "Not Found" : status == 409 ? "Conflict" :
+        status == 413 ? "Payload Too Large" : status == 422 ? "Unprocessable Entity" :
+        status == 501 ? "Not Implemented" : status == 503 ? "Service Unavailable" :
+        status == 507 ? "Insufficient Storage" : "Internal Server Error";
+}
+
+/* What an import was handed, once its worker has read it: the upload's
+   staged copy (the set's files are written from memory), or its
+   descriptors. */
+static void glyph_import_release_parts(BlitGlyphImport *job)
+{
+    int p;
+    if (job->upload_directory[0]) glyph_remove_tree(job->upload_directory, 0);
+    job->upload_directory[0] = '\0';
+    for (p = 0; p < BLIT_GLYPH_PART_COUNT; ++p)
+        if (job->part_fds[p] >= 0) {
+            close(job->part_fds[p]);
+            job->part_fds[p] = -1;
+        }
 }
 
 static void *glyph_import_worker(void *argument)
@@ -34161,22 +34362,29 @@ static void *glyph_import_worker(void *argument)
     BlitGlyphImport *job = argument;
     ssize_t written;
     blit_glyph_import_prepare(job);
-    /* The upload's own copy: the set's files are written from memory. */
-    glyph_remove_tree(job->upload_directory, 0);
+    glyph_import_release_parts(job);
     do written = write(glyph_import.notify[1], "x", 1); while (written < 0 && errno == EINTR);
     return NULL;
 }
 
 /* The import's answer, once committed on the loop, and the connection
    closed. */
+static void frame_glyphs_reply_serial(BlitRuntime *runtime, unsigned long long serial, const char *req,
+                                      int status, const char *body);
+static void glyph_rescan_imported(BlitRuntime *runtime, int ok, const BlitGlyphImport *job);
+static int glyph_rescan_pending(void);
+static void glyph_rescan_begin_pending(BlitRuntime *runtime);
+
 static void glyph_import_finish(BlitRuntime *runtime)
 {
     BlitGlyphImport *job = &glyph_import.job;
-    int index = glyph_import.client, ok;
+    int index = glyph_import.client, kind = glyph_import.kind, ok;
     char body[640];
     ok = blit_glyph_import_commit(job);
     glyph_import.client = -1;
-    blit_glyph_store.importing = 0;
+    glyph_import.kind = GLYPH_REQUESTER_NONE;
+    /* A rescan holds the store until its last set is in. */
+    if (kind != GLYPH_REQUESTER_RESCAN) blit_glyph_store.importing = 0;
     if (ok) {
         char scope[16], scope_json[48], scope_text[40];
         const BlitGlyphInstalled *set;
@@ -34194,7 +34402,7 @@ static void glyph_import_finish(BlitRuntime *runtime)
                  "{\"set\":\"%s\",%s,\"origin\":\"%s\",\"verified\":%s,"
                  "\"allocated\":%lu,\"glyphs\":%lu,\"version\":\"%s\",\"import_us\":%ld,\"loop_us\":%ld}",
                  job->id, scope_json, set && set->signed_set ? "catalogue" : "own",
-                 set && set->signed_set ? "true" : "false", (unsigned long)job->allocated,
+                 set && set->verified ? "true" : "false", (unsigned long)job->allocated,
                  set ? (unsigned long)set->names.glyphs : 0UL, set ? set->version : "",
                  job->import_us, job->loop_us);
         snprintf(detail, sizeof(detail),
@@ -34202,12 +34410,31 @@ static void glyph_import_finish(BlitRuntime *runtime)
                  job->id, scope_text, set && set->signed_set ? "signed" : "own, unverified",
                  (unsigned long)job->allocated, job->import_us, job->loop_us);
         diagnostic_log(runtime, "info", "glyph_set_imported", detail);
-        glyph_sets_changed(runtime);
+        glyph_sets_changed(runtime, job->uid);
     }
-    if (index < 0) return;
-    if (ok) send_http(runtime->http_clients[index].fd, 201, "Created", "application/json", body);
-    else glyph_send_result(runtime->http_clients[index].fd, &job->result);
-    remove_http_client(runtime, index);
+    if (kind == GLYPH_REQUESTER_RESCAN) {
+        glyph_rescan_imported(runtime, ok, job);
+        return;
+    }
+    if (kind == GLYPH_REQUESTER_FRAME) {
+        if (!ok) {
+            static char problem[1024];
+            GlyphAnswer a;
+            a.fd = -1; a.body = problem; a.capacity = sizeof(problem);
+            glyph_answer_problem(&a, job->result.status, glyph_result_reason(job->result.status),
+                                 job->result.code, job->result.detail);
+            frame_glyphs_reply_serial(runtime, glyph_import.frame_serial, glyph_import.frame_req,
+                                      job->result.status, problem);
+        } else {
+            frame_glyphs_reply_serial(runtime, glyph_import.frame_serial, glyph_import.frame_req, 201, body);
+        }
+    } else if (kind == GLYPH_REQUESTER_HTTP && index >= 0) {
+        if (ok) send_http(runtime->http_clients[index].fd, 201, "Created", "application/json", body);
+        else glyph_send_result(runtime->http_clients[index].fd, &job->result);
+        remove_http_client(runtime, index);
+    }
+    /* A rescan asked for while this ran. */
+    if (glyph_rescan_pending()) glyph_rescan_begin_pending(runtime);
 }
 
 /* The loop's side of the worker: its "done", then the thread joined (so
@@ -34234,6 +34461,8 @@ static void glyph_import_wait(void)
 /* The whole body is staged: the import is handed to its worker, and the
    client waits for the answer. Without a thread it runs here, on the loop,
    as it did in 2a. */
+static void glyph_import_start(BlitRuntime *runtime);
+
 static void glyph_upload_finish(BlitRuntime *runtime, int index)
 {
     BlitHttpClient *client = &runtime->http_clients[index];
@@ -34245,7 +34474,17 @@ static void glyph_upload_finish(BlitRuntime *runtime, int index)
     client->glyph_active = 0;
     client->glyph_directory[0] = '\0';
     client->glyph_waiting = 1;
+    glyph_import.kind = GLYPH_REQUESTER_HTTP;
     glyph_import.client = index;
+    glyph_import_start(runtime);
+}
+
+/* The job in glyph_import handed to its worker; without a thread it runs
+   here, on the loop, as it did in 2a. The store is held from here to the
+   answer (or, for a rescan, to its last set). */
+static void glyph_import_start(BlitRuntime *runtime)
+{
+    blit_glyph_store.importing = 1;
     if (glyph_import.notify[0] < 0 && pipe2(glyph_import.notify, O_CLOEXEC | O_NONBLOCK) != 0)
         glyph_import.notify[0] = glyph_import.notify[1] = -1;
     if (glyph_import.notify[0] >= 0) {
@@ -34261,7 +34500,7 @@ static void glyph_upload_finish(BlitRuntime *runtime, int index)
     }
     fprintf(stderr, "blit: glyph import worker unavailable; this import runs on the event loop\n");
     blit_glyph_import_prepare(&glyph_import.job);
-    glyph_remove_tree(glyph_import.job.upload_directory, 0);
+    glyph_import_release_parts(&glyph_import.job);
     glyph_import_finish(runtime);
 }
 
@@ -34558,7 +34797,7 @@ static void service_http_client(BlitRuntime *runtime, int index)
     if (complete == 0 || client->length < required)
         return;
     handle_request(client->fd, runtime, client, client->request);
-    if (client->screenshot_output_index > 0 || client->settings_wait != 0) {
+    if (client->screenshot_output_index > 0 || client->settings_wait != 0 || client->glyph_waiting) {
         client->length = 0;
         client->request[0] = '\0';
         client->accepted_us = monotonic_us();
@@ -34574,6 +34813,7 @@ static void service_http_client(BlitRuntime *runtime, int index)
 #include "blit_hud.h"
 #include "blit_update_restart.h"
 #include "blit_frames.h"
+#include "blit_frames_glyphs.h"
 
 /* ADR 0094: the running Hibr's identity, probed at start and again whenever
    the program on disk changes -- an apt upgrade of Hibr while Blit runs, so
@@ -34781,6 +35021,7 @@ int main(int argc, char **argv)
     runtime.kms_frame_timing_immediate = runtime.boot_kms_frame_timing_immediate;
     runtime.effects_animation_hz = 0;
     runtime.glyph_user_quota = BLIT_GLYPH_USER_QUOTA;
+    glyph_system_dirs_default(&runtime);
     /* ADR 0226: the server budget frees across these sessions. */
     graphics_memory.sessions = runtime.sessions;
     graphics_memory.session_count = BLIT_MAX_SESSIONS;
@@ -35158,6 +35399,9 @@ int main(int argc, char **argv)
     fflush(stdout);
     runtime.console_input_since_us = monotonic_us();
 
+    /* ADR 0245 phase 2c: the system sources, read once the settings are
+       in, on the worker like any import (nobody waits for this one). */
+    glyph_rescan_request(&runtime, -1, 0, NULL);
     while (blit_running) {
         int max_fd = server_fd;
         int ready;

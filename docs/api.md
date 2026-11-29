@@ -1371,7 +1371,7 @@ holds `font` (`font_id` with `scale` or `size_px`, and `hinting`) and `server` v
 `render_interval_ms` (1–100), `pane_layout`, `display_backend`,
 `kms_compositor`, `kms_frame_timing`, `kms_async_pageflip`,
 `effects_animation_hz` (`"auto"` or 10–240; see "Animation"),
-`glyph_user_quota` (0–8192; see "Installed glyph sets"),
+`glyph_user_quota` (0–8192) and `glyph_system_dirs` (see "Installed glyph sets"),
 `graphics_session_budget_mib`,
 `graphics_server_budget_mib`, `graphics_texture_budget_mib` (1–65536; see
 "Picture memory"), `restart_after_update`, `expect_desktop` and
@@ -2307,12 +2307,13 @@ what the Glyph Protocol's `q` answers there (below).
 Any icon font can be installed as a glyph set of its own, named and looked
 up like the shipped ones, without colliding with Nerd, Blit or another
 install: Blit gives each of its glyphs a codepoint of its own from a ledger
-(ADR 0245). **Phases 2a and 2b** are built: the store, the ledger, signed
-sets and the administrator's own, imported over HTTP into the `system`
-scope (every session sees them) or, signed only, into one uid's scope (only
-that uid's sessions see them). Not yet: the frame socket's `GLYPHS`, through
-which a user's own session imports for itself, and the system-directory
-rescan (2c); until then only this API's token (the administrator's) imports.
+(ADR 0245). **Phases 2a, 2b and 2c** are built: the store, the ledger,
+signed sets and the administrator's own, imported over HTTP into the
+`system` scope (every session sees them) or, signed only, into one uid's
+scope (only that uid's sessions see them); a session's own imports for its
+uid over the frame channel ("Glyph sets over the frame channel", under
+"Picture frames by descriptor"); and system sources, directories of signed
+sets Blit reads at start and on a rescan.
 
 ```text
 PUT    /v1/fonts/glyphs/system/{set}                import for every session (a new set or an update)
@@ -2322,6 +2323,33 @@ DELETE /v1/fonts/glyphs/users/{uid}/{set}           uninstall that uid's copy
 GET    /v1/fonts/glyphs                             the store, the ledger's use, the limits, every installed set in every scope
 GET    /v1/fonts/glyphs/system/{set}/licence        the set's licence text
 GET    /v1/fonts/glyphs/users/{uid}/{set}/licence   the same for a uid's copy
+POST   /v1/fonts/glyphs/rescan                      read the system sources again
+```
+
+**System sources.** `server.glyph_system_dirs` (a setting: up to 8
+absolute paths of `a-z A-Z 0-9 / . _ -`, no `..`; default
+`["/var/lib/hibr/glyphs"]`, where Hibr's catalogue places system glyph
+sets; `[]` turns them off) names directories Blit reads at start and on a
+rescan (`POST /v1/fonts/glyphs/rescan` or a frame client's `GLYPHS
+rescan`; one at a time, requests during one folded into one more after
+it, each answered when its run is over). Each source, and every directory
+above it, must belong to root (or Blit's own user) and be writable by no
+one else; each set in it is a directory `<name>/` of the same kind holding
+`glyphs.manifest`, `glyphs.sig`, `names`, `font` and `licence` (regular
+files, read with `O_NOFOLLOW`), and becomes the system set `x-<name>`,
+signed sets only. A set whose manifest is the stored one's is unchanged; a
+new or changed one is imported (`via: dir`, its `source` recorded); a set
+from a source that was read, whose directory is gone, is uninstalled; a
+source that is skipped, unreadable or taken out of the setting uninstalls
+nothing. A set the administrator imported over HTTP is never replaced or
+removed by a rescan: a source with its id is skipped. Anything skipped is
+named, with why, in the answer and in the diagnostics log:
+
+```json
+{"generation": 12, "sources": [{"path": "/var/lib/hibr/glyphs", "read": true}],
+ "imported": ["x-fontawesome"], "unchanged": [], "removed": [],
+ "refused": [{"set": "x-bad", "code": "glyph_signature_invalid", "detail": "..."}],
+ "skipped": [{"path": "/var/lib/hibr/glyphs/open", "reason": "writable by its group or others (mode 777)"}]}
 ```
 
 **Scopes and views.** A set installed into `users/{uid}` (`uid` decimal,
@@ -2474,7 +2502,11 @@ the shipped sets are served either way. `GET /v1/fonts/glyphs` reports it:
 A refused set has `version: null` and `install: {..., "state": "refused",
 "reason": "glyph_signature_invalid: ..."}`; it is not in `/v1/fonts/sets`.
 A user scope's set has `install.scope: "user"` and its `uid`, here and
-wherever sets are reported. The Glyph Protocol's `q ; cp=` answers
+wherever sets are reported. `install.via` says how it came: `http` (this
+API), `frame` (a session's import) or `dir` (a system source, with its
+`source`). `install.verified` is whether its signature verified, at its
+import or at this start: false for the administrator's own set, and for a
+signed set whose key has since been removed (reported `state: refused`). The Glyph Protocol's `q ; cp=` answers
 `status=system` for a codepoint an installed set in the session's view
 draws, and `status=` empty for one it does not (never allocated,
 uninstalled, refused, or another uid's). `BLIT_GLYPH_STORE` and
@@ -2554,14 +2586,18 @@ growing and writing. The image is placed, layered and deleted with ordinary
 Kitty escapes on the session's terminal, under the same id. The byte layout
 and rules are in the ADR's "Wire format".
 
-The channel has one version, 5, and one grammar for its lines ("One grammar,
-version 5" under "Program windows"): every line that concerns a picture is
-`<WORD> <verb> <id> [arguments]`, the picture id always the third word. The
-hello, written `v5 <token>` here, is the ADR's binary hello with version 5.
-It is answered `OK ...` (below); or refused, and the connection closed,
-with `ERROR 0 EACCES` (a wrong token, or a uid that may not send to that
-session) or `ERROR 0 EINVAL` (not a hello, or a hello of any version but
-5). A refused frame is answered `FRAME error <id> <code>`. An edit (`w`
+The channel has two versions, 5 and 6, and one grammar for its lines ("One
+grammar, version 5" under "Program windows"): every line that concerns a
+picture is `<WORD> <verb> <id> [arguments]`, the picture id always the
+third word. Version 6 (Blit 0.3.141) is version 5 plus the GLYPHS lines
+("Glyph sets over the frame channel", below); a version 5 client is served
+exactly as before. The hello, written `v5 <token>` here, is the ADR's
+binary hello with version 5 or 6. It is answered `OK ...` (below); or
+refused, and the connection closed, with `ERROR 0 EACCES` (a wrong token,
+or a uid that may not send to that session) or `ERROR 0 EINVAL` (not a
+hello, or a hello of any version but 5 or 6). A client that offers 6 and is
+refused EINVAL is talking to an older Blit, and says its hello again with
+5. A refused frame is answered `FRAME error <id> <code>`. An edit (`w`
 and `h` not 0) must name its image's own width, height and format, or it is
 `EINVAL` (security review SR-1). A connection
 says its hello within 2 s or is closed. When all 32 connections are in
@@ -2582,6 +2618,64 @@ server reports `graphics.frames` in `/v1/diagnostics`.
 A client may also be sent `HUD1 on` or `HUD1 off` lines, and may send STA1
 status lines for the performance panel (a malformed one is answered
 `FRAME error 0 EINVAL`); see "Performance panel".
+
+### Glyph sets over the frame channel
+
+A version 6 client may ask for the installed glyph sets its session sees,
+import a signed set for its own uid, remove what it imported, and ask for
+the system sources to be read again ([ADR 0245](adr/0245-installable-glyph-sets.md)
+phase 2c). It is how a session's program, which holds no API token,
+finds `x-<set>/<name>`, and how Hibr's hold clients and console bring the
+user's sets to each display's Blit. Requests:
+
+```text
+GLYPHS sets <req> [after=<set id>] [limit=1-128]    the session's view, a page of sets by id
+GLYPHS page <req> <set> [after=<name>] [limit=1-128] as GET /v1/fonts/sets/{set}
+GLYPHS lookup <req> <set>/<name>                     as GET /v1/fonts/sets/{set}/{name}
+GLYPHS import <req> <set>    five memfds: glyphs.manifest, glyphs.sig, names, font, licence
+GLYPHS remove <req> <set>
+GLYPHS rescan <req>
+```
+
+- `<req>` is 1-10 digits of the client's own, echoed. Every request is
+  answered once, in one message: `GLYPHS reply <req> <status> <length>\n`
+  and `<length>` bytes of JSON, the HTTP route's status and body (or its
+  problem) from the same function. A line that is not a request is
+  `GLYPHS error <req> EINVAL` (`<req>` 0 when it had none), and so is any
+  GLYPHS line from a version 5 client.
+- **The view** is the connection's session's: the shipped and system sets
+  and those of the uid the session belongs to (a login session's signed-in
+  user, else the account its program runs as).
+- **`sets`** answers `{generation, sets, more}`: up to `limit` (128) of the
+  view's sets in bytewise order of id after `after`, each as
+  `GET /v1/fonts/sets` reports it, `more` when another page follows, and
+  `generation`, a number that changes whenever the installed sets do.
+- **`import`** puts the set in the scope of the uid that sent it
+  (`SO_PEERCRED`; never a uid the request states), signed sets only: three
+  descriptors (an own set) are 403 `glyph_scope`. Each descriptor must be a
+  memfd sealed against shrinking, growing and writing (400
+  `glyph_parts_invalid` otherwise), within its part's limit (413
+  `glyph_too_large`); Blit reads each once with `pread`, never maps or
+  writes it. The import runs on Blit's import thread and is answered when
+  it is done (201 and the HTTP import's body, with `via` frame), while the
+  connection's other lines and frames are served; one import, removal or
+  rescan at a time server-wide (409 `glyph_import_active`). A set of the
+  same id the administrator imported into that uid's scope over HTTP is not
+  replaced (403 `glyph_scope`).
+- **`remove`** removes the uid's own copy, only one a session imported
+  (`via` frame): the administrator's is 403 `glyph_scope`.
+- **`rescan`** reads the system sources again (as `POST
+  /v1/fonts/glyphs/rescan`, under "Installed glyph sets") and is answered
+  when that run is over, with its report.
+- **Unprompted,** a version 6 connection is sent `GLYPHS changed 0
+  <generation>` whenever an import, a removal or a rescan changes what its
+  session's view holds. A client that keeps a copy of the view compares the
+  number with the one its last `sets` carried; one that reconnects asks
+  `sets` and compares.
+- Replies and notices are messages of their own and arrive among the
+  channel's other lines (`FRAME release`, `WINDOW ...`) in any order; read
+  each by its first two words. A reply Blit cannot send whole closes the
+  connection rather than leave the client waiting.
 
 A client may send `DISPLAY rate` (from 0.3.98) to learn the refresh rate of
 the display its session is on: it is answered `DISPLAY rate <mHz>` (the

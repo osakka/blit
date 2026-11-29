@@ -30,9 +30,14 @@
    version 4 with every line that concerns a picture
    `<WORD> <verb> <id> [arguments]`, the picture id the third word --
    `FRAME release <id> <seq>`, `FRAME error <id> <code>`, `INPUT ok|error
-   <id>`, `WINDOW ok|error <id>`. A hello of any other version is refused
-   `ERROR 0 EINVAL`, the hello's own refusal. Blit reached directly answers
-   ` window=0` and every WINDOW line `WINDOW error <id> ENOTSUP`. */
+   <id>`, `WINDOW ok|error <id>`. Blit reached directly answers
+   ` window=0` and every WINDOW line `WINDOW error <id> ENOTSUP`.
+
+   Version 6 (ADR 0245 phase 2c) is version 5 plus the GLYPHS lines
+   (blit_frames_glyphs.h); a version 5 client is served as before and its
+   GLYPHS lines refused. A hello of any other version is refused `ERROR 0
+   EINVAL`, the hello's own refusal, so a client offers 6 and falls back to
+   5 when an older Blit refuses it. */
 
 #define BLIT_FRAME_CLIENTS 32
 #define BLIT_FRAME_HELLO_BYTES 16
@@ -45,8 +50,9 @@
    abstract socket, so before this 32 silent connections shut every
    session's pictures out. */
 #define BLIT_FRAME_HELLO_DEADLINE_US 2000000ULL
-/* The one version a hello may say. */
+/* The versions a hello may say: 5, and 6 (GLYPHS). */
 #define BLIT_FRAME_VERSION 5
+#define BLIT_FRAME_VERSION_GLYPHS 6
 #define BLIT_FRAME_HEADER_BYTES 48
 #define BLIT_FRAME_V3_HEADER_BYTES 72
 /* Descriptors one message may carry: a memfd, or up to four dmabuf planes
@@ -66,6 +72,10 @@ static void frame_input_select(const BlitRuntime *runtime, fd_set *readable, int
 static void frame_input_service(BlitRuntime *runtime, const fd_set *readable);
 /* Blit's own chords in INPUT keep's grammar (blit_frames_input.h). */
 static void frame_input_reserved(BlitRuntime *runtime, char *out, size_t capacity);
+/* ADR 0245 phase 2c: a GLYPHS line (blit_frames_glyphs.h). */
+static void frame_glyphs_request(BlitRuntime *runtime, BlitFrameClient *client, BlitSession *session,
+                                 const unsigned char *message, ssize_t length, int *fds, int fd_count,
+                                 int truncated);
 
 /* One line on the client's socket; nothing for an accepted frame. */
 static void frame_reply(int fd, const char *line)
@@ -902,7 +912,7 @@ static void frame_window_refuse(int fd, const unsigned char *message, ssize_t le
 
 /* The hello: magic, version, token. On success the client is bound to the
    session the token names, if its uid may send that session frames. The
-   hello's answers -- `OK ...`, `ERROR 0 EINVAL` (not a version 5 hello),
+   hello's answers -- `OK ...`, `ERROR 0 EINVAL` (not a version 5 or 6 hello),
    `ERROR 0 EACCES` -- are not picture lines and keep their shape, so a
    client of any version can read its refusal. */
 static void frame_hello(BlitRuntime *runtime, int index, const unsigned char *message,
@@ -916,7 +926,7 @@ static void frame_hello(BlitRuntime *runtime, int index, const unsigned char *me
     int i;
 
     if (length < BLIT_FRAME_HELLO_BYTES || memcmp(message, "BLITFRM1", 8) != 0 ||
-        frame_u32(message + 8) != BLIT_FRAME_VERSION) {
+        (frame_u32(message + 8) != BLIT_FRAME_VERSION && frame_u32(message + 8) != BLIT_FRAME_VERSION_GLYPHS)) {
         frame_reply(client->fd, "ERROR 0 EINVAL\n");
         frame_client_close(runtime, index);
         return;
@@ -939,6 +949,7 @@ static void frame_hello(BlitRuntime *runtime, int index, const unsigned char *me
             client->session_id = session->id;
             client->authenticated = 1;
             client->uid = peer.uid;
+            client->version = (int)frame_u32(message + 8);
             client->serial = ++runtime->frame_serial;
             ++session->frame_connections;
             {
@@ -1069,6 +1080,15 @@ static void frame_client_service(BlitRuntime *runtime, int index)
                 frame_reply(client->fd, "DISPLAY error EINVAL\n");
             else
                 frame_display_request(runtime, client, message, (size_t)got);
+            continue;
+        }
+        if (got >= 7 && memcmp(message, "GLYPHS ", 7) == 0) {
+            /* ADR 0245 phase 2c: a line, and for an import its five
+               descriptors, which frame_glyphs_request owns from here. */
+            frame_glyphs_request(runtime, client, session, message, got, fds, fd_count,
+                                 (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) != 0);
+            if (!runtime->frame_clients[index].used)
+                return;
             continue;
         }
         if (got >= 7 && memcmp(message, "WINDOW ", 7) == 0) {

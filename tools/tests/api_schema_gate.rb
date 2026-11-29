@@ -48,7 +48,7 @@ font_active = schema.dig('components','schemas','FontProfiles','properties','act
 raise 'font size policy observation missing' unless
   %w[sizing size_px cell_pixels].all? { |key| font_active.fetch('required').include?(key) } &&
   font_active.dig('properties','sizing','enum') == %w[scale pixels]
-raise "unexpected path count #{paths.length}" unless paths.length == 62
+raise "unexpected path count #{paths.length}" unless paths.length == 63
 # ADR 0233: the Arabizi engine's dry run.
 raise 'arabizi convert contract missing' unless
   paths.dig('/v1/input/arabizi/convert','post','operationId') == 'convertArabizi' &&
@@ -117,7 +117,11 @@ raise 'user-scope glyph sets contract missing' unless
   glyph_schemas.dig('GlyphInstall','properties','scope','enum') == %w[system user] &&
   glyph_schemas.dig('GlyphInstall','properties').key?('uid') &&
   glyph_schemas.dig('GlyphImport','properties','scope','enum') == %w[system user] &&
-  glyph_schemas.dig('GlyphStore','properties','ledger','required').include?('users')
+  glyph_schemas.dig('GlyphStore','properties','ledger','required').include?('users') &&
+  # Phase 2c: the system sources' rescan, how each set came.
+  paths.dig('/v1/fonts/glyphs/rescan','post','operationId') == 'rescanGlyphSources' &&
+  glyph_schemas.dig('GlyphInstall','properties','via','enum') == %w[http frame dir] &&
+  glyph_schemas.dig('GlyphInstall','properties').key?('source')
 # ADR 0212: a catalogue a client can map dynamically -- every cell_geometry
 # entry typed with what it is and which pens to set, a revision, an ETag and
 # a conditional request.

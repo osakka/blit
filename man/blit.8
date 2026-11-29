@@ -279,6 +279,14 @@ The keys installed glyph sets are verified with; default
 .IR /usr/lib/blit/release-keys ,
 the release keys. For gates only.
 .TP
+.B BLIT_GLYPH_SYSTEM_DIRS
+The system glyph sources a rescan reads, colon-separated (empty for none),
+when the settings document names no
+.BR server.glyph_system_dirs ;
+default
+.IR /var/lib/hibr/glyphs .
+For gates, so none reads the host's own.
+.TP
 .B BLIT_IME_DATA
 Directory of the input methods' data, one subdirectory per method
 (ADR 0233; hibr-ime); default

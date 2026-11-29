@@ -388,6 +388,70 @@ paths:
           $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
+  /v1/fonts/glyphs/rescan:
+    post:
+      tags: [terminals]
+      operationId: rescanGlyphSources
+      summary: Read the system glyph sources again
+      description: >-
+        ADR 0245 phase 2c. Reads server.glyph_system_dirs: each source and
+        every directory above it root's (or Blit's own user's) and writable
+        by no one else, each set a directory <name>/ of the same kind with
+        glyphs.manifest, glyphs.sig, names, font and licence, imported as
+        the system set x-<name> (via dir), signed only. Unchanged manifests
+        are skipped; a set from a source that was read whose directory is
+        gone is uninstalled; an HTTP set is never touched. One run at a
+        time: a request during one is answered by one more after it.
+        Answered when the run that includes it is over, with what it did
+        and everything it skipped, named with why.
+      responses:
+        '200':
+          description: The run's report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, sources, imported, unchanged, removed, refused, skipped]
+                properties:
+                  generation: {type: integer, minimum: 0}
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, read]
+                      properties:
+                        path: {type: string}
+                        read: {type: boolean}
+                      additionalProperties: false
+                  imported: {type: array, items: {$ref: '#/components/schemas/InstalledGlyphSetId'}}
+                  unchanged: {type: array, items: {$ref: '#/components/schemas/InstalledGlyphSetId'}}
+                  removed: {type: array, items: {$ref: '#/components/schemas/InstalledGlyphSetId'}}
+                  refused:
+                    type: array
+                    items:
+                      type: object
+                      required: [set, code, detail]
+                      properties:
+                        set: {$ref: '#/components/schemas/InstalledGlyphSetId'}
+                        code: {type: string}
+                        detail: {type: string}
+                      additionalProperties: false
+                  skipped:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, reason]
+                      properties:
+                        path: {type: string}
+                        reason: {type: string}
+                      additionalProperties: false
+                additionalProperties: false
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        default:
+          $ref: '#/components/responses/Problem'
   /v1/fonts/glyphs/users/{uid}/{set_id}:
     parameters:
       - $ref: '#/components/parameters/GlyphUid'
@@ -3138,9 +3202,10 @@ components:
       properties:
         scope: {type: string, enum: [system, user]}
         uid: {type: integer, minimum: 0, description: The user scope's uid; only when scope is user.}
+        source: {type: string, description: 'via dir: the system source (glyph_system_dirs entry) it came from.'}
         origin: {type: string, enum: [catalogue, own]}
-        via: {type: string, enum: [http, frame, dir]}
-        verified: {type: boolean, description: Signed by one of Blit's release keys; false for the administrator's own.}
+        via: {type: string, enum: [http, frame, dir], description: 'This API, a session''s import over the frame channel, or a system source.'}
+        verified: {type: boolean, description: 'Its signature verified under one of Blit''s release keys, at its import or at this start: false for the administrator''s own, and for a signed set whose key has since been removed.'}
         state: {type: string, enum: [loaded, refused]}
         reason: {type: string}
         release: {type: string, description: The publisher's release, from the names file.}
@@ -4112,6 +4177,14 @@ components:
                     section 3), its removed sets' included; 8192, the
                     default and most, when absent. The next user-scope
                     import is held to it; nothing allocated is taken back.
+                glyph_system_dirs:
+                  type: array
+                  maxItems: 8
+                  items: {type: string, pattern: '^/[A-Za-z0-9/._-]{1,254}$'}
+                  description: >-
+                    The system glyph sources (ADR 0245 section 5), read at
+                    start and on a rescan; ["/var/lib/hibr/glyphs"] when
+                    absent, [] for none. No `..` or empty component.
                 graphics_session_budget_mib:
                   type: integer
                   minimum: 1
@@ -4153,7 +4226,7 @@ components:
                      display_backend_requested, display_backend_active,
                      presentation_configuration, kms_async_pageflip,
                      kms_compositor, kms_frame_timing, effects_animation_hz,
-                     glyph_user_quota,
+                     glyph_user_quota, glyph_system_dirs,
                      graphics_session_budget_mib, graphics_server_budget_mib,
                      graphics_texture_budget_mib, restart_after_update,
                      expect_desktop, login, login_restart_required, pointer,
@@ -4192,6 +4265,7 @@ components:
                 output's resulting rate is `effects.animation_hz` in
                 `/v1/diagnostics`.
             glyph_user_quota: {type: integer, minimum: 0, maximum: 8192}
+            glyph_system_dirs: {type: array, maxItems: 8, items: {type: string}}
             graphics_session_budget_mib: {type: integer, minimum: 1}
             graphics_server_budget_mib: {type: integer, minimum: 1}
             graphics_texture_budget_mib: {type: integer, minimum: 1}

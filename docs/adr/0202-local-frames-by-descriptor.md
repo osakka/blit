@@ -15,6 +15,9 @@
   [ADR 0200](0200-kitty-images-change-in-place.md),
   [ADR 0065](0065-the-privilege-and-authentication-model.md)
 - Amended: lines in v5 grammar since 0.3.73 (ADR 0228)
+- Amended: version 6 (0.3.141) is version 5 plus the GLYPHS lines of
+  [ADR 0245](0245-installable-glyph-sets.md) phase 2c; a hello of 5 or 6
+  is answered, any other refused EINVAL
 
 ## Context
 

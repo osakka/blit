@@ -110,7 +110,9 @@ module GlyphStoreFixture
       'BLIT_BIND_ADDRESS' => '127.0.0.1', 'BLIT_AUTH_TOKEN' => token, 'BLIT_LOGIN_AUTOSTART' => '0',
       'BLIT_EXPECT_DESKTOP' => '0', 'BLIT_FONT_ROOT' => FONTS, 'BLIT_FONT_LOCAL_ROOT' => File.join(root, 'local'),
       'BLIT_PSF_FONT' => File.join(FONTS, 'Blit-Terminus16.psf'), 'BLIT_SETTINGS_PATH' => File.join(root, 'settings.json'),
-      'BLIT_GLYPH_STORE' => store, 'BLIT_GLYPH_KEYS_DIR' => keys
+      'BLIT_GLYPH_STORE' => store, 'BLIT_GLYPH_KEYS_DIR' => keys,
+      # No system source unless a gate names one: never the host's own.
+      'BLIT_GLYPH_SYSTEM_DIRS' => ''
     ).merge(extra)
     pid = gate_spawn(env, ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server')), port.to_s,
                      out: File::NULL, err: File::NULL)

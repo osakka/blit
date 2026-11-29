@@ -17,9 +17,12 @@
   administrator's token), per-session views drawn and looked up
   (`session=` on the set routes, `q` per view), shadowing,
   `glyph_user_quota` (`glyph_install_gate`, `glyph_view_render_gate`).
-  Not built: frame-socket `GLYPHS`, `glyph_system_dirs`, rescan or `POST
-  /v1/fonts/glyphs/rescan` (2c). What building them settled is under
-  "Phase 2a as built" and "Phase 2b as built", below.
+  Phase 2c built (0.3.141): the frame channel's `GLYPHS` at version 6
+  (sets, page, lookup, import of sealed memfds, remove, rescan, and the
+  `changed` notice), `glyph_system_dirs` and the rescan, `POST
+  /v1/fonts/glyphs/rescan` (`glyph_frame_gate`). Phase 3 is Hibr's and
+  hibr-apps'. What building them settled is under "Phase 2a as built",
+  "Phase 2b as built" and "Phase 2c as built", below.
 - Date: 2026-11-22; revised the same day with the owner's answers to its
   three open questions (hibr's proposal, approved by the owner 2026-11-22;
   "Decided (2026-11-22)" below)
@@ -958,10 +961,60 @@ Building 2b settled these points; none changes a decision.
   one codepoint for two uids on one raster and one atlas through the
   store's hooks.
 
+## Phase 2c as built
+
+Agreed with Hibr before it was built (2026-11-28/29); none of it changes a
+decision.
+
+- **Version 6.** The frame channel had one version, 5 (Hibr speaks it,
+  `bf_hello`); GLYPHS is version 6. Blit accepts a hello of 5 or 6, serves
+  a version 5 client as before and refuses its GLYPHS lines `GLYPHS error
+  <req> EINVAL`; an older Blit refuses a version 6 hello `ERROR 0 EINVAL`,
+  and the client says it again with 5. blit-compositor stays on 5.
+- **The grammar** is version 5's: `GLYPHS <verb> <req> [args]`, `<req>`
+  1-10 digits echoed; the answer one message, `GLYPHS reply <req> <status>
+  <length>\n` and the HTTP route's JSON from the same function
+  (`font_sets_answer`); the notice `GLYPHS changed 0 <generation>`, sent to
+  each version 6 connection whose session's view the change touched.
+  `sets` is paged (`after=<set id>`, `limit`, 128 at most) and carries
+  `generation`, the notice's number, so a client that reconnects can tell
+  whether its copy is current. A reply that cannot be sent whole closes the
+  connection: a client never waits for an answer Blit dropped.
+- **The import's parts** are five memfds in the order `glyphs.manifest`,
+  `glyphs.sig`, `names`, `font`, `licence`. On the loop only their seals
+  (`SHRINK|GROW|WRITE`) and sizes are checked (`fstat`); the import's worker
+  reads each once with `pread` (#216: the loop is not held). The scope is
+  the peer's uid; a root peer's is root's own (the login screen, Hibr's one
+  root peer there, sees system sets only). Three descriptors, an own set,
+  are 403 `glyph_scope` (section 8).
+- **Who replaces and removes what.** A session removes only a set a
+  session imported (`via: frame`); a session's import and a system source
+  never replace an `http` set, nor a source a `frame` one (403
+  `glyph_scope`; a rescan skips and names it).
+- **Records** say `via` (`http`, `frame`, `dir`) and, for `dir`, the
+  `source`, so a rescan knows which source a set came from; a record of
+  any other `via`, or a `dir` one without its source, refuses the set at
+  start. Every via is verified again at start (`glyph_frame_gate` restarts).
+- **System sources.** `glyph_system_dirs` is a setting (up to 8 absolute
+  paths of `a-z A-Z 0-9 / . _ -`, no `..`), default
+  `/var/lib/hibr/glyphs`; `BLIT_GLYPH_SYSTEM_DIRS` (colon-separated, empty
+  for none) is its boot default, for gates, so no gate reads the host's. A
+  set's directory is `<name>/` holding the parts by the names above (Blit's,
+  which Hibr's phase 3 builds to); the source, each set directory and its
+  files are opened with `O_NOFOLLOW`, the directories checked for owner and
+  mode. Each set is imported, on the worker, and committed on the loop
+  before the next is read; the store is held for the whole run (409 to
+  other imports and removals). Everything skipped is named with why, in the
+  run's answer and in the diagnostics log, at start too.
+- **verified** now means the signature verified (at import, or at this
+  start); before, it was whether the set carried one, so a set whose key
+  was removed was reported `verified: true` beside `state: refused` (found
+  by the Blit Glyphs pane's gate).
+
 ## Evidence
 
-Phase 2a's and 2b's gates are built (the Note above); 2c's are not, and
-this record stays `proposed`. The gates each phase must add, and pass, before
+Phases 2a, 2b and 2c's gates are built (the Note above); this record stays
+`proposed` until Hibr's phase 3 has used it. The gates each phase must add, and pass, before
 the record is accepted:
 
 - `glyph_ledger_gate`: allocation in name order; a name after an update
