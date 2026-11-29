@@ -9,6 +9,32 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-11-29: 0.3.143 a face per cell (ADR 0243 step 4)
+
+- **A face per cell (Gitea #212; the interface agreed with Hibr, whose half
+  is its #660):** ECMA-48 FNT (`CSI slot ; number SP D`) binds alternative
+  fonts 1-9 to registry faces by stable number; SGR 11-19 draw the cells
+  after them in that face, SGR 10 and 0 return to the primary. Selectable:
+  hack, ibm-3270, jetbrains-mono-nl, fira-code, ibm-plex-mono and the Noto
+  symbol and maths faces. Geometry, icons and installed sets ignore the
+  face; a glyph a face lacks falls back through the stack. XTGETTCAP `Fnt`
+  and `Fnts`; `GET /v1/fonts` `registry[].number` and `selectable`; the
+  cells API's `style.face`.
+- **Previewed** for the owner under Hack and Terminus before it shipped.
+- **Found by the preview:** under Terminus a wide character in any face drew
+  the PSF's replacement (a face cell skipped the wide PSF); fixed, with a
+  check in cell_face_render_gate that fails without it.
+- **Gates:** `gates_all` 222/11, `gates_renderer` 96/1, `gates_renderer-gles`
+  72/0 at 8d9d9a3c, with the new `cell_face_gate` and
+  `cell_face_render_gate` (CPU and GLES, Terminus and Hack).
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.142; verified (2
+  displays, the login screen up, frames 4 -> 19); the registry lists the 8
+  selectable faces.
+- **Published** to hibr-apt (a6c4d34) under HOLD/done with hibr and
+  longwire.
+
 ## 2026-11-29: 0.3.142 the emoji glyph set, HTTP refusals drained
 
 - **The `emoji` glyph set (Gitea #214):** Unicode's Emoji 18.0 by name,
