@@ -19910,7 +19910,7 @@ static void font_sets_answer(BlitRuntime *runtime, const BlitGlyphView *fixed_vi
         while (query && *query) {
             const char *amp = strchr(query, '&');
             size_t length = amp ? (size_t)(amp - query) : strlen(query);
-            if (length > 8 && strncmp(query, "session=", 8) == 0) {
+            if (length > 8 && strncmp(query, "session=", 8) == 0 && !view_fixed) {
                 /* Read above. */
             } else if (length > 6 && strncmp(query, "after=", 6) == 0 && !seen_after &&
                 blit_glyph_name_valid(query + 6, length - 6)) {
@@ -34797,6 +34797,10 @@ static void service_http_client(BlitRuntime *runtime, int index)
     if (complete == 0 || client->length < required)
         return;
     handle_request(client->fd, runtime, client, client->request);
+    /* A glyph rescan with nothing to import answers (and removes) a client
+       within its own request. */
+    if (!client->used)
+        return;
     if (client->screenshot_output_index > 0 || client->settings_wait != 0 || client->glyph_waiting) {
         client->length = 0;
         client->request[0] = '\0';
@@ -35403,6 +35407,10 @@ int main(int argc, char **argv)
        in, on the worker like any import (nobody waits for this one). */
     glyph_rescan_request(&runtime, -1, 0, NULL);
     while (blit_running) {
+        /* ADR 0245 phase 2c: a rescan asked for while the store was held
+           starts once it is free, however it came free (an import's
+           answer, or an upload cut short or timed out). */
+        if (!blit_glyph_store.importing) glyph_rescan_begin_pending(&runtime);
         int max_fd = server_fd;
         int ready;
         int mouse_ready = 0;

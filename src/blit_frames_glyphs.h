@@ -410,9 +410,6 @@ static struct {
     struct { int source; char name[BLIT_GLYPH_SET_ID_MAX + 1]; } items[BLIT_GLYPH_RESCAN_ITEMS];
     int item_count, item;
     int source_read[BLIT_GLYPH_SYSTEM_DIRS_MAX];
-    char seen[BLIT_GLYPH_RESCAN_ITEMS][BLIT_GLYPH_SET_ID_MAX + 1];
-    int seen_source[BLIT_GLYPH_RESCAN_ITEMS];
-    int seen_count;
     char *report;                   /* the answer's lists, built as it goes */
     size_t report_used, report_capacity;
     char imported[4096], unchanged[4096], removed[4096], refused[16384], skipped[8192], sources[4096];
@@ -464,20 +461,12 @@ static int glyph_rescan_private(int fd, char *why, size_t capacity)
     return 1;
 }
 
-static int glyph_rescan_seen(const char *id, int source)
-{
-    int i;
-    for (i = 0; i < glyph_rescan.seen_count; ++i)
-        if (glyph_rescan.seen_source[i] == source && strcmp(glyph_rescan.seen[i], id) == 0) return 1;
-    return 0;
-}
-
 /* What the sources hold: each read source's sets listed, changed or new
    ones queued; the rest is the imports' (glyph_rescan_next). */
 static void glyph_rescan_plan(BlitRuntime *runtime)
 {
     int d;
-    glyph_rescan.item_count = glyph_rescan.item = glyph_rescan.seen_count = 0;
+    glyph_rescan.item_count = glyph_rescan.item = 0;
     for (d = 0; d < runtime->glyph_system_dir_count; ++d) {
         const char *source = runtime->glyph_system_dirs[d];
         char why[256], escaped[600];
@@ -536,10 +525,6 @@ static void glyph_rescan_plan(BlitRuntime *runtime)
                 glyph_rescan_skip(runtime, path, why);
                 if (set_fd >= 0) close(set_fd);
                 continue;
-            }
-            if (glyph_rescan.seen_count < BLIT_GLYPH_RESCAN_ITEMS) {
-                snprintf(glyph_rescan.seen[glyph_rescan.seen_count], sizeof(glyph_rescan.seen[0]), "%s", id);
-                glyph_rescan.seen_source[glyph_rescan.seen_count++] = d;
             }
             stored = blit_glyph_store_find("system", id, strlen(id));
             if (stored && strcmp(stored->via, "dir") != 0) {
@@ -683,7 +668,16 @@ static void glyph_rescan_finish(BlitRuntime *runtime)
         if (set->uid >= 0 || strcmp(set->via, "dir") != 0) continue;
         for (d = 0; d < runtime->glyph_system_dir_count; ++d)
             if (strcmp(runtime->glyph_system_dirs[d], set->source) == 0) source = d;
-        if (source < 0 || !glyph_rescan.source_read[source] || glyph_rescan_seen(set->id, source)) continue;
+        if (source < 0 || !glyph_rescan.source_read[source]) continue;
+        {
+            /* Gone means its directory is gone: one that is there but
+               failed a check (a mode, a link) was skipped and named, and
+               keeps its set. */
+            char path[PATH_MAX];
+            struct stat status;
+            glyph_path(path, sizeof(path), set->source, set->id + 2, NULL);
+            if (lstat(path, &status) == 0 || errno != ENOENT) continue;
+        }
         snprintf(id, sizeof(id), "%s", set->id);
         blit_glyph_store.importing = 0;
         if (blit_glyph_store_remove(BLIT_GLYPH_SYSTEM_UID, id, &result)) {
@@ -783,5 +777,6 @@ static int glyph_rescan_pending(void)
 
 static void glyph_rescan_begin_pending(BlitRuntime *runtime)
 {
-    if (glyph_rescan.pending && !glyph_rescan.active && !glyph_import.running) glyph_rescan_start(runtime);
+    if (glyph_rescan.pending && !glyph_rescan.active && !glyph_import.running && !blit_glyph_store.importing)
+        glyph_rescan_start(runtime);
 }

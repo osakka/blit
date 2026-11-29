@@ -149,8 +149,9 @@ Dir.mktmpdir('blit-glyph-signature') do |work|
   begin
     _, listing = F.http(PORT, TOKEN, 'GET', '/v1/fonts/glyphs')
     entry = listing['sets'].find { |s| s['id'] == 'x-sig' }
-    check(entry && entry['install']['state'] == 'refused' && entry['install']['reason'].to_s.include?('glyph_signature_invalid'),
-          "the key removed, the stored set is refused at start (#{entry && entry['install'].inspect[0, 200]})")
+    check(entry && entry['install']['state'] == 'refused' && entry['install']['reason'].to_s.include?('glyph_signature_invalid') &&
+          entry['install']['verified'] == false,
+          "the key removed, the stored set is refused at start and reported not verified (#{entry && entry['install'].inspect[0, 200]})")
     check(File.exist?(File.join(store, 'system/x-sig/font')), 'and stays in the store')
     code, = F.http(PORT, TOKEN, 'GET', '/v1/fonts/sets/x-sig')
     _, fonts = F.http(PORT, TOKEN, 'GET', '/v1/fonts')

@@ -312,6 +312,9 @@ def main():
         status, problem = c.ask('GLYPHS lookup 5 Blit/Bluetooth')
         check(status == 400 and problem['code'] == 'malformed_query' and 'Bluetooth' not in json.dumps(problem),
               'a word outside the grammar is 400 malformed_query, nothing echoed')
+        status, problem = c.ask('GLYPHS page 20 nerd-fa session=1')
+        check(status == 400 and problem['code'] == 'malformed_query',
+              'page takes no session= (the view is the connection\'s)')
         status, problem = c.ask('GLYPHS lookup 6 x-none/house')
         check(status == 404 and problem['code'] == 'unknown_set', 'an unknown set is 404')
 
@@ -375,6 +378,39 @@ def main():
               'a new set is imported, via dir (%s)' % report['imported'])
         check('open' in skipped and 'writable' in skipped['open'] and 'gh' in skipped and 'HTTP' in skipped['gh'],
               'a set directory writable by others and an HTTP set\'s id are skipped and named (%s)' % skipped)
+        # An imported set whose directory fails a check later is skipped
+        # and named, and kept: only a directory that is gone uninstalls.
+        os.chmod(os.path.join(source, 'sd'), 0o777)
+        status, report = c.ask('GLYPHS rescan 21')
+        skipped = {os.path.basename(s['path']): s['reason'] for s in report['skipped']}
+        check(status == 200 and 'sd' in skipped and 'x-sd' not in report['removed'] and installed('x-sd'),
+              'an imported set whose directory turned writable by others is skipped, named and kept (%s)' % skipped)
+        os.chmod(os.path.join(source, 'sd'), 0o755)
+
+        # A rescan asked for while an HTTP upload holds the store, which is
+        # then cut short: the rescan still runs and is answered.
+        hold = socket.create_connection(('127.0.0.1', PORT), timeout=10)
+        hold.sendall(('PUT /v1/fonts/glyphs/system/x-cut HTTP/1.1\r\nHost: x\r\nContent-Length: 300\r\n'
+                      'X-Blit-Glyph-Parts: names=100:%s font=100:%s licence=100:%s\r\n\r\n'
+                      % ('0' * 64, '0' * 64, '0' * 64)).encode())
+        check(hold.recv(100).startswith(b'HTTP/1.1 100'), 'an upload holds the store (100 Continue)')
+        c.raw('GLYPHS rescan 22')
+        time.sleep(0.3)
+        hold.sendall(b'x' * 50)
+        hold.close()
+        reply = None
+        c.socket.settimeout(10)
+        deadline = time.time() + 10
+        while reply is None and time.time() < deadline:
+            try:
+                message = c.socket.recv(256 << 10)
+            except (socket.timeout, BlockingIOError):
+                break
+            if message.startswith(b'GLYPHS reply 22 '):
+                reply = message
+        check(reply is not None and reply.split()[3] == b'200',
+              'a rescan asked for during an upload that is cut short still runs and is answered')
+
         shutil.rmtree(os.path.join(source, 'se'))
         code, report = api('POST', '/v1/fonts/glyphs/rescan')
         check(code == 200 and report['removed'] == ['x-se'] and not installed('x-se'),
