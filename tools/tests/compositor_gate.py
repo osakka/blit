@@ -4213,7 +4213,10 @@ def blit_part(server, compositor, standin, work):
                            (b'WINDOW gone x\n', b'WINDOW error 0 ENOTSUP\n')):
             got = v5.ask(line)
             check(got == want, '%r was answered %r, not %r' % (line, got, want))
-        check(Peer(name, token, 6).hello == b'ERROR 0 EINVAL\n', 'a version 6 hello was accepted')
+        # Version 6 is 5 plus GLYPHS (ADR 0245 phase 2c): answered as 5;
+        # any later version is refused.
+        check(Peer(name, token, 6).hello == b'OK dmabuf=0 window=0\n', 'a version 6 hello was not answered as 5')
+        check(Peer(name, token, 7).hello == b'ERROR 0 EINVAL\n', 'a version 7 hello was accepted')
 
         # blit-compositor reaching Blit directly: it runs, says why it shows
         # nothing, and sends Blit no WINDOW line and no frame. The client

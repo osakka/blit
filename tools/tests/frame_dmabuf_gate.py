@@ -8,8 +8,8 @@ can import a dmabuf (the surfaceless llvmpipe has no
 EGL_EXT_image_dma_buf_import), so this gate proves what holds without one:
 
 - the hello's answer offers dmabuf only when GET /v1/diagnostics says the
-  compositor can import, and a hello of any version but 5 is refused
-  `ERROR 0 EINVAL`;
+  compositor can import, version 6 (5 plus GLYPHS) is answered as 5, and a
+  hello of any other version is refused `ERROR 0 EINVAL`;
 - a well-formed FRM3 that cannot be imported here is refused ENOTSUP, and
   counted as `unavailable`;
 - a malformed FRM3 is EINVAL wherever it is sent (wrong size, plane count,
@@ -207,10 +207,12 @@ def main():
               'run frame_dmabuf_live_gate.sh here instead' % dmabuf)
         check(dmabuf['formats'] == '' and dmabuf['unavailable'] != '', 'diagnostics %s' % dmabuf)
 
-        # Version 5 is the only version (docs/api.md, "One grammar, version
-        # 5"): it is told no dmabuf, and window=0 (WINDOW lines are a
-        # desktop's to answer). Every other version gets the hello's refusal.
-        for version in (1, 2, 3, 4, 6):
+        # Version 5 (docs/api.md, "One grammar, version 5"), and 6, which is
+        # 5 plus GLYPHS (ADR 0245 phase 2c): told no dmabuf, and window=0
+        # (WINDOW lines are a desktop's to answer). Every other version gets
+        # the hello's refusal.
+        check(Client(name, token, 6).hello == b'OK dmabuf=0 window=0\n', 'a version 6 hello is answered as 5')
+        for version in (1, 2, 3, 4, 7):
             got = Client(name, token, version).hello
             check(got == b'ERROR 0 EINVAL\n', 'a version %d hello was answered %r' % (version, got))
         v5 = Client(name, token, 5)
@@ -268,7 +270,7 @@ def main():
         check(len(mine) == 1 and mine[0]['refused'] == d['refused'] and dmabuf['refused'] >= 13 and
               dmabuf['accepted'] == 0, 'diagnostics dmabuf %s' % dmabuf)
         summary = ('FRAME_DMABUF_PASS compositor=%s advertised=false unavailable="%s" '
-                   'hello_v1_v2_v3_v4_v6="ERROR 0 EINVAL" hello_v5="OK dmabuf=0 window=0" '
+                   'hello_v6=as_v5 hello_v1_v2_v3_v4_v7="ERROR 0 EINVAL" hello_v5="OK dmabuf=0 window=0" '
                    'malformed="FRAME error 5 EINVAL"x%d id0=EINVAL oversized=EFBIG '
                    'unimportable=ENOTSUPx3 memfd_on_v5=drawn counts=session+diagnostics'
                    % (compositor, dmabuf['unavailable'], len(malformed)))
