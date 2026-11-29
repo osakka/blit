@@ -56,18 +56,20 @@
    (src/blit_glyph_sets.h): version NULL is the SHA-256 of the file, else
    the release the file's own METADATA must say; faces and lists are
    comma-joined (lists: a catalogue's lists, in order). */
-#define BLIT_GLYPH_SOURCE_COUNT 2
+#define BLIT_GLYPH_SOURCE_COUNT 3
 #define BLIT_GLYPH_SOURCES(X) \
     X("blit", "blit", "terminal-local", "blit-catalogue", "icons/catalogue.json", NULL, "blit-icons", "icons,text_glyphs,cell_geometry") \
-    X("nerd", "nerd", "portable", "nerd-glyphnames", "nerd-glyphnames-v3.4.0.json", "3.4.0", "symbols-nerd-font-mono", NULL)
+    X("nerd", "nerd", "portable", "nerd-glyphnames", "nerd-glyphnames-v3.4.0.json", "3.4.0", "symbols-nerd-font-mono", NULL) \
+    X("emoji", "emoji", "portable", "blit-emoji-names", "emoji-names-18.0.json", "18.0", "noto-color-emoji,noto-emoji", NULL)
 
 /* Every set, derived from its source (an index into the sources), in
    bytewise order of id: X(id, source, prefix); prefix is the names
    file's own (the Nerd name <prefix>-<rest> is nerd-<prefix>/<rest>),
    NULL for a source that is one set. */
-#define BLIT_GLYPH_SET_COUNT 18
+#define BLIT_GLYPH_SET_COUNT 19
 #define BLIT_GLYPH_SETS(X) \
     X("blit", 0, NULL) \
+    X("emoji", 2, NULL) \
     X("nerd-cod", 1, "cod") \
     X("nerd-custom", 1, "custom") \
     X("nerd-dev", 1, "dev") \

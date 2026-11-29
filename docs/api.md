@@ -2198,9 +2198,19 @@ scope `portable`, version `3.4.0`. Each set entry is `{id, owner, scope,
 version, count, faces, source}`, the shipped sets in bytewise order of id,
 then the installed ones (below); `count` is the names the set lists
 (aliases included); `source` is `shipped`, or `installed` for a set
-imported into the glyph store, which also carries `install`. Emoji names
-are not served yet: the Unicode table they come from is not in the
-package.
+imported into the glyph store, which also carries `install`.
+
+`emoji` (from 0.3.142, Gitea #214) is Unicode's Emoji 18.0: every entry of
+`emoji-test.txt` marked fully-qualified or component, 3,972 names, scope
+`portable`, version `18.0`. A name comes from the entry's name by the draft's
+rule (section 3.3): `keycap: #` is `emoji/keycap-number-sign`, `piñata`
+`emoji/pinata`, `flag: Côte d’Ivoire` `emoji/flag-cote-divoire`. Its
+`codepoints` are the whole sequence, in order (`["23","fe0f","20e3"]`; a
+family is seven), and two names are aliases only when the whole sequences
+are equal, never when they only begin alike. The names ship generated, as
+`emoji-names-18.0.json` beside the fonts (`tools/fonts/build-emoji-names.py`,
+which fails if two entries would make one name), with Unicode's licence. A
+set's ranges are those of its names' first codepoints.
 
 ```json
 {"sets": [

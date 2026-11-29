@@ -19704,8 +19704,15 @@ static void glyph_name_json(const BlitGlyphName *name, char *body, size_t capaci
 {
     unsigned i;
     json_appendf(body, capacity, used, "\"name\":\"%s\"", blit_glyph_name_text(name));
-    if (!(name->flags & BLIT_GLYPH_FLAG_RETIRED))
-        json_appendf(body, capacity, used, ",\"codepoints\":[\"%lx\"]", (unsigned long)name->codepoint);
+    if (!(name->flags & BLIT_GLYPH_FLAG_RETIRED)) {
+        /* One codepoint, or (an emoji's) the whole sequence, in order. */
+        unsigned count, k;
+        const uint32_t *scalars = glyph_name_scalars(&blit_glyph_sets, name, &count);
+        json_appendf(body, capacity, used, ",\"codepoints\":[");
+        for (k = 0; k < count; ++k)
+            json_appendf(body, capacity, used, "%s\"%lx\"", k ? "," : "", (unsigned long)scalars[k]);
+        json_appendf(body, capacity, used, "]");
+    }
     if (name->alias >= 0)
         json_appendf(body, capacity, used, ",\"alias_of\":\"%s\"",
                      blit_glyph_name_text(&blit_glyph_sets.names[name->alias]));

@@ -57,6 +57,10 @@ typedef struct {
     uint8_t flags;
     uint8_t by_count;
     uint8_t tile[4];      /* column, row, columns, rows; columns 0: no tile */
+    /* Gitea #214: a name for a sequence (an emoji's), seq_count scalars at
+       seqs[seq], the first of them codepoint; 0 for one codepoint. */
+    uint8_t seq_count;
+    uint32_t seq;
 } BlitGlyphName;
 
 typedef struct {
@@ -93,6 +97,8 @@ typedef struct {
     size_t pool_used, pool_capacity;
     uint32_t *by;
     size_t by_count, by_capacity;
+    uint32_t *seqs;                 /* the scalars of the names that are sequences */
+    size_t seq_count, seq_capacity;
     uint32_t *ranges;               /* pairs: first, last */
     size_t range_count, range_capacity;
     long load_us;
@@ -605,6 +611,83 @@ static int glyph_read_nerd(BlitGlyphSets *g, const BlitGlyphSource *source, int 
     return 1;
 }
 
+/* Gitea #214: the emoji set's names file, generated from Unicode's
+   emoji-test.txt (tools/fonts/build-emoji-names.py): {"format":
+   "blit-emoji-names", "version": "18.0", "names": {"<name>": "<hex> ...",
+   ...}}; each name one sequence of 1 to 32 codepoints. */
+static int glyph_read_emoji(BlitGlyphSets *g, const BlitGlyphSource *source, int set,
+                            const char *text, size_t length, char *error, size_t capacity)
+{
+    GlyphJson j = {text, text + length, 0};
+    char key[160], value[400];
+    int first = 1, version_ok = 0, format_ok = 0, names_seen = 0;
+    while (gj_member(&j, &first, key, sizeof(key))) {
+        if (strcmp(key, "format") == 0) {
+            format_ok = gj_string(&j, value, sizeof(value)) && strcmp(value, "blit-emoji-names") == 0;
+        } else if (strcmp(key, "version") == 0) {
+            version_ok = gj_string(&j, value, sizeof(value)) && source->version &&
+                strcmp(value, source->version) == 0;
+        } else if (strcmp(key, "names") == 0) {
+            int inner = 1;
+            names_seen = 1;
+            while (gj_member(&j, &inner, key, sizeof(key))) {
+                uint32_t scalars[32];
+                unsigned count = 0;
+                char *word, *rest;
+                BlitGlyphName *record;
+                if (!gj_string(&j, value, sizeof(value))) break;
+                for (word = strtok_r(value, " ", &rest); word; word = strtok_r(NULL, " ", &rest)) {
+                    if (count == 32 || !(scalars[count] = glyph_codepoint(word))) {
+                        snprintf(error, capacity, "a sequence is over 32 codepoints or holds one that is not a scalar");
+                        return 0;
+                    }
+                    ++count;
+                }
+                if (count == 0) {
+                    snprintf(error, capacity, "a name with no codepoints");
+                    return 0;
+                }
+                if (!(record = glyph_add(g, set, key, strlen(key), scalars[0], 0))) {
+                    snprintf(error, capacity, "a name is outside the address grammar (or memory ran out)");
+                    return 0;
+                }
+                if (count > 1) {
+                    if (!glyph_grow((void **)&g->seqs, &g->seq_capacity, g->seq_count + count, sizeof(*g->seqs))) {
+                        snprintf(error, capacity, "memory ran out");
+                        return 0;
+                    }
+                    record->seq = (uint32_t)g->seq_count;
+                    record->seq_count = (uint8_t)count;
+                    memcpy(g->seqs + g->seq_count, scalars, count * sizeof(*scalars));
+                    g->seq_count += count;
+                }
+            }
+        } else {
+            gj_skip(&j, 1);
+        }
+    }
+    if (j.failed || gj_peek(&j) != -1 || !names_seen || !format_ok) {
+        snprintf(error, capacity, "the names file is not the JSON this build reads");
+        return 0;
+    }
+    if (!version_ok) {
+        snprintf(error, capacity, "the names file's version is not %s", source->version);
+        return 0;
+    }
+    return 1;
+}
+
+/* A name's scalars: its sequence, or its one codepoint. */
+static const uint32_t *glyph_name_scalars(const BlitGlyphSets *g, const BlitGlyphName *name, unsigned *count)
+{
+    if (name->seq_count) {
+        *count = name->seq_count;
+        return g->seqs + name->seq;
+    }
+    *count = 1;
+    return &name->codepoint;
+}
+
 static const char *glyph_sort_pool;
 static const BlitGlyphSets *glyph_sort_table;
 
@@ -620,8 +703,25 @@ static int glyph_codepoint_order(const void *a, const void *b)
     const BlitGlyphName *x = &glyph_sort_table->names[*(const size_t *)a];
     const BlitGlyphName *y = &glyph_sort_table->names[*(const size_t *)b];
     if (x->set != y->set) return x->set < y->set ? -1 : 1;
-    if (x->codepoint != y->codepoint) return x->codepoint < y->codepoint ? -1 : 1;
+    {
+        /* By the whole sequence: names that only begin alike are not one
+           glyph (a family emoji is not an alias of "man"). */
+        unsigned xn, yn, k;
+        const uint32_t *xs = glyph_name_scalars(glyph_sort_table, x, &xn);
+        const uint32_t *ys = glyph_name_scalars(glyph_sort_table, y, &yn);
+        for (k = 0; k < xn && k < yn; ++k)
+            if (xs[k] != ys[k]) return xs[k] < ys[k] ? -1 : 1;
+        if (xn != yn) return xn < yn ? -1 : 1;
+    }
     return strcmp(glyph_sort_pool + x->name, glyph_sort_pool + y->name);
+}
+
+/* Are two names of one set the same glyph (the same whole sequence)? */
+static int glyph_same_glyph(const BlitGlyphSets *g, const BlitGlyphName *x, const BlitGlyphName *y)
+{
+    unsigned xn, yn;
+    const uint32_t *xs = glyph_name_scalars(g, x, &xn), *ys = glyph_name_scalars(g, y, &yn);
+    return x->set == y->set && xn == yn && memcmp(xs, ys, xn * sizeof(*xs)) == 0;
 }
 
 static int glyph_u32_order(const void *a, const void *b)
@@ -643,7 +743,8 @@ static const struct {
 static int glyph_load_source(BlitGlyphSets *g, int index)
 {
     BlitGlyphSource *source = &g->sources[index];
-    size_t start = g->count, pool_start = g->pool_used, by_start = g->by_count, length = 0, i;
+    size_t start = g->count, pool_start = g->pool_used, by_start = g->by_count, seq_start = g->seq_count;
+    size_t length = 0, i;
     long size = 0;
     char *text = NULL;
     FILE *file = fopen(blit_font_root_file(source->file), "rb");
@@ -672,6 +773,11 @@ static int glyph_load_source(BlitGlyphSets *g, int index)
                                               source->error, sizeof(source->error));
     } else if (strcmp(source->format, "nerd-glyphnames") == 0) {
         ok = glyph_read_nerd(g, source, index, text, length, source->error, sizeof(source->error));
+    } else if (strcmp(source->format, "blit-emoji-names") == 0) {
+        int set = -1;
+        for (s = 0; s < BLIT_GLYPH_SET_COUNT; ++s)
+            if (g->sets[s].source == index) set = s;
+        ok = set >= 0 && glyph_read_emoji(g, source, set, text, length, source->error, sizeof(source->error));
     } else {
         snprintf(source->error, sizeof(source->error), "unknown names format");
     }
@@ -707,6 +813,7 @@ static int glyph_load_source(BlitGlyphSets *g, int index)
         g->count = start;
         g->pool_used = pool_start;
         g->by_count = by_start;
+        g->seq_count = seq_start;
         return 0;
     }
     source->loaded = 1;
@@ -804,8 +911,7 @@ static void glyph_table_finish(BlitGlyphSets *g)
             if (!(g->names[i].flags & BLIT_GLYPH_FLAG_RETIRED)) order[n++] = i;
         qsort(order, n, sizeof(*order), glyph_codepoint_order);
         for (i = 0; i < n; i = run) {
-            for (run = i + 1; run < n && g->names[order[run]].set == g->names[order[i]].set &&
-                 g->names[order[run]].codepoint == g->names[order[i]].codepoint; ++run)
+            for (run = i + 1; run < n && glyph_same_glyph(g, &g->names[order[run]], &g->names[order[i]]); ++run)
                 g->names[order[run]].alias = (int32_t)order[i];
         }
         /* The codepoint ranges each set covers: derived, for the listing. */
@@ -843,7 +949,8 @@ static void glyph_table_finish(BlitGlyphSets *g)
         if (fit) { g->pool = fit; g->pool_capacity = g->pool_used; }
     }
     g->bytes = g->capacity * sizeof(*g->names) + g->pool_capacity +
-               g->by_capacity * sizeof(*g->by) + g->range_capacity * sizeof(*g->ranges);
+               g->by_capacity * sizeof(*g->by) + g->range_capacity * sizeof(*g->ranges) +
+               g->seq_capacity * sizeof(*g->seqs);
 }
 
 /* ---- ADR 0245: a table with the installed sets. ---- */
@@ -856,7 +963,8 @@ static BlitGlyphSets *blit_glyph_table_begin(int installed)
     BlitGlyphSets *g = calloc(1, sizeof(*g));
     if (!g) return NULL;
     *g = *shipped;
-    g->names = NULL; g->pool = NULL; g->by = NULL; g->ranges = NULL; g->sets = NULL;
+    g->names = NULL; g->pool = NULL; g->by = NULL; g->ranges = NULL; g->sets = NULL; g->seqs = NULL;
+    g->seq_capacity = 0;
     g->capacity = g->pool_capacity = g->by_capacity = g->range_capacity = 0;
     g->count = g->pool_used = g->by_count = g->range_count = 0;
     g->set_capacity = shipped->set_count + installed;
@@ -864,8 +972,9 @@ static BlitGlyphSets *blit_glyph_table_begin(int installed)
     if (!g->sets ||
         !glyph_grow((void **)&g->names, &g->capacity, shipped->count + 1, sizeof(*g->names)) ||
         !glyph_grow((void **)&g->pool, &g->pool_capacity, shipped->pool_used + 1, 1) ||
-        !glyph_grow((void **)&g->by, &g->by_capacity, shipped->by_count + 1, sizeof(*g->by))) {
-        free(g->sets); free(g->names); free(g->pool); free(g->by); free(g);
+        !glyph_grow((void **)&g->by, &g->by_capacity, shipped->by_count + 1, sizeof(*g->by)) ||
+        !glyph_grow((void **)&g->seqs, &g->seq_capacity, shipped->seq_count + 1, sizeof(*g->seqs))) {
+        free(g->sets); free(g->names); free(g->pool); free(g->by); free(g->seqs); free(g);
         return NULL;
     }
     memcpy(g->sets, shipped->sets, (size_t)shipped->set_count * sizeof(*g->sets));
@@ -873,6 +982,8 @@ static BlitGlyphSets *blit_glyph_table_begin(int installed)
     if (shipped->count) memcpy(g->names, shipped->names, shipped->count * sizeof(*g->names));
     if (shipped->pool_used) memcpy(g->pool, shipped->pool, shipped->pool_used);
     if (shipped->by_count) memcpy(g->by, shipped->by, shipped->by_count * sizeof(*g->by));
+    if (shipped->seq_count) memcpy(g->seqs, shipped->seqs, shipped->seq_count * sizeof(*g->seqs));
+    g->seq_count = shipped->seq_count;
     g->count = shipped->count;
     g->pool_used = shipped->pool_used;
     g->by_count = shipped->by_count;
@@ -904,7 +1015,7 @@ static int blit_glyph_table_add_set(BlitGlyphSets *g, const char *id, const char
 static void glyph_table_free(BlitGlyphSets *g)
 {
     if (!g || g == &blit_glyph_shipped) return;
-    free(g->sets); free(g->names); free(g->pool); free(g->by); free(g->ranges);
+    free(g->sets); free(g->names); free(g->pool); free(g->by); free(g->ranges); free(g->seqs);
     free(g);
 }
 

@@ -35,7 +35,7 @@ LISTED = ['symbols', 'unifont']
 SET_ID = re.compile(r'[a-z][a-z0-9]*(-[a-z0-9]+)*')
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,95}')
 SCOPES = ['portable', 'terminal-local']
-FORMATS = ['blit-catalogue', 'nerd-glyphnames']
+FORMATS = ['blit-catalogue', 'nerd-glyphnames', 'blit-emoji-names']
 # The Glyph Protocol's registration block and, above it, the rest of Blit's
 # old icon range (glyph sets section 9): no set may place a glyph there.
 NO_GLYPHS = range(0x100000, 0x100494 + 1)
@@ -107,6 +107,19 @@ def glyph_sets(registry, face_ids):
                 for glyph in document[listed]:
                     table[key].setdefault(glyph['id'], [])
                     table[key][glyph['id']].append(codepoint(glyph['codepoint'], f"{where}/{glyph['id']}"))
+        elif names['format'] == 'blit-emoji-names':
+            # Gitea #214: generated from Unicode's emoji-test.txt by
+            # tools/fonts/build-emoji-names.py; one set, each name one
+            # sequence of up to 32 codepoints.
+            version, lists, prefix = entry.get('version'), None, None
+            if document.get('format') != 'blit-emoji-names' or document.get('version') != version:
+                raise SystemExit(f"{where}: version {version!r}, the file says {document.get('version')!r}")
+            table[key] = {}
+            for name, sequence in document['names'].items():
+                points = [codepoint(p, f'{where}/{name}') for p in sequence.split()]
+                if not 1 <= len(points) <= 32:
+                    raise SystemExit(f'{where}/{name}: a sequence of {len(points)} codepoints')
+                table[key][name] = [tuple(points)]
         else:
             if names.get('split') != 'prefix':
                 raise SystemExit(f'{where}: a Nerd names file is split by prefix')

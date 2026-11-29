@@ -174,7 +174,8 @@ are not, and nothing in band changed.
   Nerd file has: 17), checks every name against the draft's grammar (one
   name per glyph per set, no codepoint in U+100000-U+100494, the Nerd
   file's own METADATA version equal to the registry's), and writes the
-  sources, the 18 sets and the retired names to `src/blit_font_registry.h`.
+  sources, the 18 sets (19 with `emoji`, 0.3.142) and the retired names
+  to `src/blit_font_registry.h`.
   Codepoint ranges are derived from the names at start and reported with
   a set's listing, never declared.
 - **Names at run time, not compiled in.** `src/blit_glyph_sets.h` reads the

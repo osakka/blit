@@ -26,8 +26,12 @@
 #     nothing of the request is echoed;
 #   - paging: at most 128 a page, the default 128, `after` resuming after
 #     any name, `more`;
-#   - an unknown set (emoji included: it is not served yet) is 404
-#     `unknown_set`, an unknown name 404 `unknown_name`, a retired one 410
+#   - the emoji set (Gitea #214), read here from Unicode's emoji-test.txt by
+#     the name rule (section 3.3) written again in this gate, not from the
+#     generator's file: 3,972 names, each with its whole sequence; aliases
+#     by the whole sequence; the spec's examples; the packaged names file is
+#     the generator's (tools/fonts/build-emoji-names.py --check);
+#   - an unknown set is 404 `unknown_set`, an unknown name 404 `unknown_name`, a retired one 410
 #     `retired`; the routes are authenticated like the rest and read-only;
 #   - ADR 0245 phase 2a, one table across shipped and installed sets: every
 #     shipped set says `source: shipped`; a set imported into a scratch
@@ -76,7 +80,7 @@ end
 registry = JSON.parse(File.read(File.join(FONTS, 'fonts.source.json')))
 level = registry.fetch('sets')
 sources = level.select { |_, v| v.is_a?(Hash) && v.key?('names') }
-check(sources.keys.sort == %w[blit nerd], "the registry declares the blit and nerd names sources (#{sources.keys})")
+check(sources.keys.sort == %w[blit emoji nerd], "the registry declares the blit, emoji and nerd names sources (#{sources.keys})")
 
 # set id -> {owner:, scope:, version:, faces:, names: {name => {cp:, deprecated:, by:, tile:, retired:}}}
 expected = {}
@@ -154,10 +158,36 @@ nerd_file.each do |key, glyph|
 end
 check(expected.keys.grep(/\Anerd-/).size == 17, "the Nerd file makes 17 sets (#{expected.keys.grep(/\Anerd-/).size})")
 
+# Gitea #214: the emoji set, from Unicode's own file by section 3.3's rule.
+emoji = sources.fetch('emoji')
+emoji_test = File.join(FONTS, '../unicode/emoji-18.0/emoji-test.txt')
+emoji_names = {}
+File.foreach(emoji_test, encoding: 'UTF-8') do |line|
+  next if line.start_with?('#') || line.strip.empty?
+
+  points, rest = line.split(';', 2)
+  status, comment = rest.split('#', 2)
+  next unless %w[fully-qualified component].include?(status.strip)
+
+  text = comment.strip.split(' ', 3)[2].gsub('#', ' number sign ').gsub('*', ' asterisk ')
+  name = text.unicode_normalize(:nfkd).encode('ASCII', invalid: :replace, undef: :replace, replace: '')
+             .downcase.gsub(/[^a-z0-9]+/, '-').gsub(/\A-|-\z/, '')
+  check(!emoji_names.key?(name), "emoji: #{name} is one line's") if emoji_names.key?(name)
+  emoji_names[name] = { cp: points.split.first.to_i(16), seq: points.split.map { |p| p.to_i(16) } }
+end
+expected['emoji'] = { 'owner' => 'emoji', 'scope' => emoji['scope'], 'faces' => emoji['faces'],
+                      'version' => emoji['version'], names: emoji_names }
+check(emoji_names.size == 3972 && emoji_names.keys.map(&:size).max == 76 && emoji_names.values.map { |n| n[:seq].size }.max == 10,
+      "emoji 18.0: 3,972 names, the longest 76 characters, the longest sequence 10 codepoints (#{emoji_names.size})")
+check(emoji_names['keycap-number-sign'][:seq] == [0x23, 0xfe0f, 0x20e3] && emoji_names.key?('pinata') &&
+      emoji_names.key?('flag-cote-divoire'), 'the rule makes the spec\'s examples: keycap-number-sign, pinata, flag-cote-divoire')
+check(system('python3', File.join(ROOT, 'tools/fonts/build-emoji-names.py'), '--check', out: File::NULL),
+      'the packaged emoji names file is what tools/fonts/build-emoji-names.py writes')
+
 # Section 4.2: the canonical name of a glyph with several names in one set
 # is the bytewise smallest; the rest are aliases.
 expected.each_value do |set|
-  set[:names].reject { |_, n| n[:retired] }.group_by { |_, n| n[:cp] }.each_value do |group|
+  set[:names].reject { |_, n| n[:retired] }.group_by { |_, n| n[:seq] || [n[:cp]] }.each_value do |group|
     canonical = group.map(&:first).min
     group.each { |name, n| n[:alias_of] = canonical unless name == canonical }
   end
@@ -258,7 +288,7 @@ Dir.mktmpdir('blit-glyph-sets') do |root|
       pages_total += pages
       want = set[:listed].map do |name|
         n = set[:names][name]
-        { 'name' => name, 'codepoints' => [n[:cp].to_s(16)] }.tap do |e|
+        { 'name' => name, 'codepoints' => (n[:seq] || [n[:cp]]).map { |c| c.to_s(16) } }.tap do |e|
           e['alias_of'] = n[:alias_of] if n[:alias_of]
           e['tile'] = n[:tile] if n[:tile]
         end
@@ -290,7 +320,7 @@ Dir.mktmpdir('blit-glyph-sets') do |root|
                            .tap { |r| r['replaced_by'] = n[:by] if n[:by] }]
                  else
                    [200, { 'set' => id, 'scope' => expected[id]['scope'], 'version' => expected[id]['version'],
-                           'name' => name, 'codepoints' => [n[:cp].to_s(16)] }.tap do |r|
+                           'name' => name, 'codepoints' => (n[:seq] || [n[:cp]]).map { |c| c.to_s(16) } }.tap do |r|
                            r['alias_of'] = n[:alias_of] if n[:alias_of]
                            r['deprecated'] = true if n[:deprecated]
                            r['replaced_by'] = n[:by] if n[:by]
@@ -368,8 +398,8 @@ Dir.mktmpdir('blit-glyph-sets') do |root|
           'deprecated and retired names are not listed')
 
     # Unknown, retired, auth, methods.
-    [['/v1/fonts/sets/nerd-xx', 'unknown_set'], ['/v1/fonts/sets/emoji', 'unknown_set'],
-     ['/v1/fonts/sets/emoji/pinata', 'unknown_set'], ['/v1/fonts/sets/nerd/bluetooth', 'unknown_set'],
+    [['/v1/fonts/sets/nerd-xx', 'unknown_set'], ['/v1/fonts/sets/emoji-x', 'unknown_set'],
+     ['/v1/fonts/sets/emoji/no-such-emoji', 'unknown_name'], ['/v1/fonts/sets/nerd/bluetooth', 'unknown_set'],
      ['/v1/fonts/sets/blit/no-such-icon', 'unknown_name'], ['/v1/fonts/sets/nerd-md/phone-off', 'unknown_name']].each do |path, why|
       code, problem = get(path)
       check(code == 404 && problem&.fetch('code', nil) == why, "#{path} -> #{code} #{why}")

@@ -45,6 +45,14 @@
       "faces": ["symbols-nerd-font-mono"],
       "names": {"file": "nerd-glyphnames-v3.4.0.json", "format": "nerd-glyphnames", "split": "prefix"},
       "version": "3.4.0"
+    },
+    "emoji": {
+      "owner": "emoji",
+      "scope": "portable",
+      "faces": ["noto-color-emoji", "noto-emoji"],
+      "names": {"file": "emoji-names-18.0.json", "format": "blit-emoji-names",
+                "generated_from": "../unicode/emoji-18.0/emoji-test.txt (fully-qualified and component; tools/fonts/build-emoji-names.py)"},
+      "version": "18.0"
     }
   },
   "build": {

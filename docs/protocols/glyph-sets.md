@@ -165,19 +165,22 @@ As built in 0.3.134 (shortened):
 }
 ```
 
-The `emoji` entry is to be added once its names file is in the package
-(`assets/unicode` is not packaged today):
+Blit serves `emoji` from a names file generated from `emoji-test.txt`
+(the fully-qualified and component entries, section 3.3's rule) and
+packaged beside the fonts (Blit 0.3.142):
 
 ```json
 "emoji": {
   "owner": "emoji",
   "scope": "portable",
   "faces": ["noto-color-emoji", "noto-emoji"],
-  "names": {"file": "../unicode/emoji-18.0/emoji-test.txt", "format": "unicode-emoji-test",
-            "statuses": ["fully-qualified", "component"]},
+  "names": {"file": "emoji-names-18.0.json", "format": "blit-emoji-names"},
   "version": "18.0"
 }
 ```
+
+A name's codepoints are its whole sequence; two names of a set are one
+glyph (aliases) only when the whole sequences are equal.
 
 - **One entry can declare several sets** when its names source splits
   mechanically (`"split": "prefix"` makes the 17 `nerd-*` sets from one
@@ -199,9 +202,8 @@ The `emoji` entry is to be added once its names file is in the package
   (`src/blit_font_registry.h`) gains only the sources (key, owner,
   scope, names file, format, version, faces), the derived set list, and
   the retired names (which are in no names file), so no file is named
-  twice and no name a file holds is copied. `emoji-test.txt` is not
-  packaged today; serving `emoji` needs it, or a names file generated
-  from it, in the package.
+  twice and no name a file holds is copied. `emoji`'s names are a file
+  generated from `emoji-test.txt`, in the package since Blit 0.3.142.
 - **One answer everywhere.** `GET /v1/fonts` reports the sets (id,
   owner, scope, version, count, faces), `GET /v1/fonts/sets/{id}` serves
   a set's names and `GET /v1/fonts/sets/{id}/{name}` a name's record
