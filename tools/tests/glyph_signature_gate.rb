@@ -38,6 +38,8 @@ require 'open3'
 require_relative 'gate_port'
 require_relative 'build_flags'
 require_relative 'glyph_store_fixture'
+# The shipped sets, as many as the registry declares (19 with emoji, #214).
+shipped_sets = Integer(File.read(File.join(GlyphStoreFixture::ROOT, 'src/blit_font_registry.h'))[/#define BLIT_GLYPH_SET_COUNT (\d+)/, 1])
 
 F = GlyphStoreFixture
 PORT = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19574'), 10))
@@ -192,9 +194,9 @@ Dir.mktmpdir('blit-glyph-store-check') do |work|
       code, body = F.import(PORT, TOKEN, 'x-chk', parts)
       _, sets = F.http(PORT, TOKEN, 'GET', '/v1/fonts/sets')
       check(listing['store']['ready'] == false && listing['store']['reason'].to_s.include?(why) &&
-            code == 503 && body['code'] == 'glyph_store_unavailable' && sets['sets'].size == 18 &&
+            code == 503 && body['code'] == 'glyph_store_unavailable' && sets['sets'].size == shipped_sets &&
             Dir.children(path).empty?,
-            "#{label}: not used (#{listing['store']['reason']}), import #{code}, the 18 shipped sets served")
+            "#{label}: not used (#{listing['store']['reason']}), import #{code}, the #{shipped_sets} shipped sets served")
     ensure
       F.stop(pid)
     end
