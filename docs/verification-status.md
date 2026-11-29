@@ -9,6 +9,42 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-11-29: 0.3.141 glyph sets over the frame channel, system sources (phase 2c)
+
+- **Glyph sets over the frame channel (ADR 0245 phase 2c).** Frame channel
+  version 6 (agreed with Hibr): `GLYPHS sets` (paged, with the store's
+  generation), `page` and `lookup` in the session's view, a signed set
+  imported for the peer's own uid from five sealed memfds (read on the
+  import worker), `remove` of what a session imported, `rescan`, and
+  `GLYPHS changed 0 <generation>` when a view changes. Version 5 is served
+  as before.
+- **System sources:** `glyph_system_dirs` (default `/var/lib/hibr/glyphs`)
+  read at start and on a rescan (`POST /v1/fonts/glyphs/rescan`); new and
+  changed sets imported, gone ones uninstalled, HTTP sets untouched,
+  everything skipped named with why.
+- **Fixed:** a login session's glyph view is its signed-in user's (0.3.140
+  used Blit's own account's); `install.verified` means the signature
+  verified now (a revoked set read true).
+- **Found in review before the suites:** a rescan's HTTP client read after
+  its removal, a queued rescan that never started after an upload was cut
+  short, and an imported set uninstalled when its directory only failed a
+  check; each fixed with a check in glyph_frame_gate that fails without it.
+- **Found by the release suites:** frame_dmabuf_gate and compositor_gate
+  asserted a version 6 hello is refused; they now check it is answered as 5
+  and version 7 refused.
+- **Gates:** `gates_all` 220/11, `gates_renderer` 94/1, `gates_renderer-gles`
+  71/0, all on 497ba249, the shipped commit. New: glyph_frame_gate (57
+  checks, a 16 MiB frame import with 37 us on the loop); login_identity_gate
+  checks the login view.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.140; verified (2
+  displays, the login screen up, frames 2 -> 16); the rescan answers there,
+  `/var/lib/hibr/glyphs` absent.
+- **Published** to hibr-apt (8cf72d4) under HOLD/done with hibr and
+  longwire. Blit Glyphs 0.1.2 was published to hibr-apps (cd87f14) in
+  hibr's round.
+
 ## 2026-11-29: 0.3.140 glyph sets for one user (phase 2b)
 
 - **Glyph sets for one user (ADR 0245 phase 2b).** A signed set imported
