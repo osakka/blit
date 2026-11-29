@@ -1,0 +1,15 @@
+release: 0.3.140
+package: blit_0.3.140-1_amd64.deb
+package_sha256: 3801d4c1abf628f4a9c658f6820437d72c090558abd99107a792d75277a15b2e
+compositor_package: blit-compositor_0.3.140-1_amd64.deb
+compositor_package_sha256: 8ed674b5a52061c77d7ceb37445756bc16b69484d0caf99b938d0bb6f0e46c53
+source_commit: 6c4857456c377b10b768ac7f72e0e299f997fe10
+package_documentation_commit: 6c4857456c377b10b768ac7f72e0e299f997fe10
+server_binary_sha256: 81e0bf5ee6801dd65fe884fefb8ece1d7e731d365e6f19a2f9e9f48b64ac58de
+update_helper_sha256: cdc61bb8e3277d16786167f315dc09c886be138793ab231499e17b02e8b772a5
+hibr_adapter_sha256: d2d8ffbabb240fe18e9ed6f0973ff5ad5345a09931bc19b4f16424a91a6f1187
+hibr_version: 0.99.430
+hibr_abi: 17
+gates_all: pass=219 skip=11 fail=0 source=6c4857456c377b10b768ac7f72e0e299f997fe10
+gates_renderer: pass=93 skip=1 fail=0 source=6c4857456c377b10b768ac7f72e0e299f997fe10
+gates_renderer-gles: pass=70 skip=0 fail=0 source=6c4857456c377b10b768ac7f72e0e299f997fe10
