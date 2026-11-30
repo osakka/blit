@@ -2624,7 +2624,15 @@ hello, or a hello of any version but 5 or 6). A client that offers 6 and is
 refused EINVAL is talking to an older Blit, and says its hello again with
 5. A refused frame is answered `FRAME error <id> <code>`. An edit (`w`
 and `h` not 0) must name its image's own width, height and format, or it is
-`EINVAL` (security review SR-1). A connection
+`EINVAL` (security review SR-1). A whole frame (`w` and `h` 0, or an
+`FRM3`) may be of any size: the image takes it under the same id, and each
+placement that showed the whole image shows the whole new frame. So a
+window resized keeps its id: re-place it with the new `c`,`r` (the same `i`
+and `p`) and the frame it has is drawn scaled to them until the new size's
+frame lands, with nothing blank between. A new id placed before its first
+frame draws nothing until that frame lands, so placing a new id and deleting
+the old one in the same step leaves a gap (`frame_descriptor_gate`,
+"resize"). A connection
 says its hello within 2 s or is closed. When all 32 connections are in
 use, the oldest connection that has not said it (of the uid holding the
 most such connections) is read once and, still silent, closed to make room;

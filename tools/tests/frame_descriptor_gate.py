@@ -286,6 +286,46 @@ def main():
                  'an edit did not write its rectangle')
         check(image(session, 7)[0]['visible'], 'an edit lost the placement')
 
+        # 3b. A resize keeps the id (Hibr's question, 2026-11-30): one image
+        # takes a whole frame of another size. The placement re-placed with
+        # a new c,r (same i and p) draws the current frame scaled to it until
+        # the new-size frame lands, so the window is never blank in between.
+        # Placed at row 7, column 21: pixels x 160 on, y 96 on (8x16 cells).
+        client.send(frame(31, 1, 16, 16), memfd(red))
+        wait_for(lambda: (image(session, 31)[0] or {}).get('complete'), 'the resize image did not land')
+        run('\\033[7;21H\\033_Ga=p,i=31,p=1,c=2,r=1,q=2,C=1\\033\\\\')
+        wait_for(lambda: screen_pixel(164, 100) == (255, 0, 0), 'the resize image is not placed: %s' % (screen_pixel(164, 100),))
+        check(screen_pixel(188, 120) != (255, 0, 0), 'the 2x1 placement already reaches row 8, column 24')
+        run('\\033[7;21H\\033_Ga=p,i=31,p=1,c=4,r=2,q=2,C=1\\033\\\\')
+        got = image(session, 31)[0]
+        check(got['width'] == 16 and [(q['width'], q['height']) for q in got['placements']] == [(32, 32)],
+              're-placing with a new c,r did not keep one 4x2 placement: %s' % got)
+        wait_for(lambda: screen_pixel(188, 120) == (255, 0, 0) and screen_pixel(164, 100) == (255, 0, 0),
+                 'the old frame was not drawn scaled to the new c,r before the new-size frame: %s %s'
+                 % (screen_pixel(164, 100), screen_pixel(188, 120)))
+        # 32x32, its quadrants blue, green / white, black: the whole new
+        # frame is drawn, not its top-left 16x16 (the old frame's source).
+        quad = b''.join(bytes(c) * 16 for c in [(0, 0, 255), (0, 255, 0)]) * 16 + \
+               b''.join(bytes(c) * 16 for c in [(255, 255, 255), (0, 0, 0)]) * 16
+        client.send(frame(31, 2, 32, 32), memfd(quad))
+        wait_for(lambda: (image(session, 31)[0] or {}).get('width') == 32, 'a whole frame of a new size did not land')
+        got = image(session, 31)[0]
+        check(got['height'] == 32 and got['pixel_crc32'] == zlib.crc32(quad) and len(got['placements']) == 1,
+              'the new-size frame: %s' % got)
+        check(client.reply(0.3) == b'', 'a whole frame of a new size was answered (refused?)')
+        check(got['placements'][0]['source'] == {'x': 0, 'y': 0, 'width': 32, 'height': 32},
+              'the placement still crops to the old frame: %s' % got['placements'][0])
+        corners = lambda: (screen_pixel(164, 100), screen_pixel(188, 100), screen_pixel(164, 124), screen_pixel(188, 124))
+        wait_for(lambda: corners() == ((0, 0, 255), (0, 255, 0), (255, 255, 255), (0, 0, 0)),
+                 'the whole new-size frame is not on screen (quadrants): %s' % (corners(),))
+        # Smaller again, and an edit at the new size is that size's.
+        client.send(frame(31, 3, 8, 8), memfd(solid((255, 0, 0), 8, 8)))
+        wait_for(lambda: (image(session, 31)[0] or {}).get('width') == 8, 'a smaller whole frame did not land')
+        client.send(frame(31, 4, 8, 8, x=0, y=0, w=4, h=4), memfd(solid((0, 255, 0), 4, 4)))
+        check(client.reply(0.3) == b'', 'an edit at the new size was refused')
+        wait_for(lambda: screen_pixel(188, 124) == (255, 0, 0), 'the smaller frame is not on screen: %s' % (screen_pixel(188, 120),))
+        run('\\033_Ga=d,d=I,i=31,q=2\\033\\\\')
+
         # 4. Refusals, each with its code, the image untouched.
         before = image(session, 7)[0]['pixel_crc32']
         client.send(frame(7, 10, 16, 16), memfd(red, seal=False))
@@ -439,7 +479,7 @@ def main():
         frames = image(session, 7)[1]['frames']
         print('FRAME_DESCRIPTOR_PASS token=random hello=token_checked+v5_only(v1-v4=ERROR_0_EINVAL) '
               'before_placement=kept screen=drawn '
-              'newest=wins stale=dropped edit=rectangle refused=FRAME_error:unsealed+short+efbig+unknown+edit-of-another-size '
+              'newest=wins stale=dropped edit=rectangle resize=same_id+replaced_scaled+16_32_8 refused=FRAME_error:unsealed+short+efbig+unknown+edit-of-another-size '
               'kitty_into_descriptor=refused frame_into_kitty=refused after_delete=enoent '
               'placement_before_frame=held_then_placed expired_placement=refused delete_all=frees_descriptor_images '
               'video_by_descriptor=panel+api hud1=every_client+on+off+after_ok+steady_on_unrelated_write sta1=session+panel+screen '
