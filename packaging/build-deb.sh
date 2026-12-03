@@ -398,6 +398,17 @@ if command -v systemctl >/dev/null 2>&1; then
     # inside its own dpkg child.
     systemctl enable blit-update-helper.service || true
     systemctl enable blit.service || true
+    # Gitea #208: a blit that crash-looped past its start limit
+    # (StartLimitBurst=3 in 60 s) stays failed, and nothing else starts it:
+    # installing a pair that works must bring the display back, not wait for
+    # a manual restart. Only a failed unit is started here. A running one is
+    # the API's to restart after dpkg has answered (above), and one an
+    # administrator stopped stays stopped.
+    if systemctl is-enabled --quiet blit.service 2>/dev/null &&
+       systemctl is-failed --quiet blit.service 2>/dev/null; then
+        systemctl reset-failed blit.service || true
+        systemctl start blit.service || true
+    fi
     # Security review SR-2: a helper that is running stays the old program
     # until it restarts, and an old one verifies nothing (and refuses the
     # signed request a new server sends). Installed through the API, the

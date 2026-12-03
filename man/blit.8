@@ -634,9 +634,13 @@ To restart the server without a reboot, use
 (Restart Blit in Hibr's Control Panel) or
 .BR "systemctl restart blit" .
 .PP
-The package does not start or restart Blit: after the first install,
-nothing runs until a reboot or
+The package does not start or restart a running Blit: after the first
+install, nothing runs until a reboot or
 .BR "systemctl start blit-update-helper blit" .
+The one exception: a Blit that failed to start often enough that systemd
+stopped trying (three times in 60 seconds) is started by the next install,
+so installing a working package brings the display back without
+.BR "systemctl restart blit" .
 After an
 .B apt upgrade
 the old Blit keeps running; it notices within 5 seconds that

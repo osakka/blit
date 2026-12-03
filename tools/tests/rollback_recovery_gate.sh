@@ -431,9 +431,12 @@ cases=8
 # 1024x768 output), bound to 127.0.0.1 -- never the packaged 0.0.0.0: the
 # container shares the host's network -- and a stand-in for Hibr's login
 # screen (there is no Hibr here). Two stand-ins for systemd: a loop that starts the
-# server and the helper again when they exit (Restart=; StartLimitBurst is
-# not modelled), and /usr/bin/systemctl, whose `restart blit.service` stops
-# the server for that loop to start again. The manifests update-live.sh
+# server and the helper again when they exit (Restart=), and leaves the
+# server's unit failed, started by nothing, after more than 3 starts that
+# failed within 60 s (StartLimitBurst=3, StartLimitIntervalSec=60s); and
+# /usr/bin/systemctl, whose `restart blit.service` stops the server for that
+# loop to start again, and which, as systemd does, refuses `start` and
+# `restart` of the failed unit until `reset-failed` (Gitea #208). The manifests update-live.sh
 # checks are written for these packages into a scratch copy of the tree.
 #   smoke-fails       N-1 up; update-live.sh --rollback-to N-1 installs an N
 #                     whose server comes up without its display -> "smoke
@@ -448,10 +451,11 @@ cases=8
 #                     the API at N                           -> verified, smoke passed
 #   server-dead       update-live.sh installs an N whose server exits at
 #                     start                                  -> it fails; update-live.sh
-#                     with N-1 is refused (no API to talk to); root's
-#                     dpkg --install of the N-1 pair and `systemctl restart
-#                     blit` bring the box back as it was, and N-1 reads the
-#                     setting N saved
+#                     with N-1 is refused (no API to talk to); the unit
+#                     is left failed at its start limit; root's dpkg
+#                     --install of the N-1 pair alone brings the box back
+#                     as it was (its postinst starts the failed unit,
+#                     Gitea #208), and N-1 reads the setting N saved
 . "$root/tools/tests/gate_port.sh"
 GATE_DISPLAY_SOURCE=$root/tools/tests/gate_display.sh
 . "$root/tools/tests/gate_display.sh"
@@ -465,7 +469,19 @@ cat >/usr/bin/systemctl <<EOF
 #!/bin/sh
 # blit-rollback-rehearsal: a stand-in for systemd in a throwaway container.
 case "\$*" in
-    *restart*blit.service*) kill "\$(cat $work/server.pid 2>/dev/null)" 2>/dev/null || true ;;
+    *is-enabled*blit.service*) exit 0 ;;
+    *is-failed*blit.service*) [ -f $work/failed ] ;;
+    *reset-failed*blit.service*) rm -f $work/failed ;;
+    *restart*blit.service*|*start*blit.service*)
+        if [ -f $work/failed ]; then
+            echo "Job for blit.service failed: start request repeated too quickly" >&2
+            exit 1
+        fi
+        echo "\$*" >>$work/systemctl.log
+        case "\$*" in
+            *restart*) kill "\$(cat $work/server.pid 2>/dev/null)" 2>/dev/null || true ;;
+            *) : >$work/start-request ;;
+        esac ;;
 esac
 exit 0
 EOF
@@ -480,15 +496,47 @@ printf '%s\n' '#!/bin/sh' 'i=0' 'while :; do' '    i=$((i + 1))' \
     >"$work/login-standin"
 chmod 0755 "$work/login-standin"
 
-serve() {   # blit.service: EnvironmentFile=/etc/blit/blit.env, Restart=
+serve() {   # blit.service: EnvironmentFile=/etc/blit/blit.env, Restart=,
+            # StartLimitBurst=3 in StartLimitIntervalSec=60s
+    : >"$work/fails"
+    held=0
     while [ ! -f "$work/stop" ]; do
+        if [ "$held" = 1 ]; then
+            # Failed at its start limit, the unit is started by nothing but
+            # `systemctl start` (which the stand-in refuses until
+            # `reset-failed`); reset-failed alone does not start it.
+            if [ -f "$work/start-request" ] && [ ! -f "$work/failed" ]; then
+                rm -f "$work/start-request"
+                held=0
+            else
+                sleep 0.2
+                continue
+            fi
+        fi
+        rm -f "$work/start-request"
+        started=$(date +%s)
         # shellcheck disable=SC2046
         env $GATE_SERVER_ENV $(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' /etc/blit/blit.env) \
             $GATE_DISPLAY_ENV BLIT_BIND_ADDRESS=127.0.0.1 \
             BLIT_LOGIN_COMMAND="$work/login-standin" BLIT_LOGIN_SCRIPT= \
             /usr/bin/blit "$port" >>"$work/server.log" 2>&1 &
         echo $! >"$work/server.pid"
-        wait $! || true
+        status=0
+        wait $! || status=$?
+        # A start that failed: an exit other than the stand-in systemctl's
+        # restart (which kills it) within 10 s of starting.
+        if [ "$status" -ne 0 ] && [ "$status" -ne 143 ] && [ $(( $(date +%s) - started )) -lt 10 ]; then
+            now=$(date +%s)
+            { awk -v now="$now" 'now - $1 < 60' "$work/fails"; echo "$now"; } >"$work/fails.new"
+            mv "$work/fails.new" "$work/fails"
+            if [ "$(wc -l <"$work/fails")" -gt 3 ]; then
+                : >"$work/fails"
+                : >"$work/failed"
+                held=1
+                echo "rehearsal: blit.service failed at its start limit" >>"$work/server.log"
+                continue
+            fi
+        fi
         sleep 1
     done
 }
@@ -680,10 +728,21 @@ expect_state server-dead "$version" "$version"
 kept server-dead
 live_status=$(live "$blit_old")
 expect_live server-dead 2 'update refused: could not read'   # refused before sending (Gitea #211)
+i=0
+until [ -f "$work/failed" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 150 ] || fail "server-dead: the dead server did not leave its unit failed at the start limit"
+    sleep 0.2
+done
+systemctl restart blit.service 2>/dev/null &&
+    fail "server-dead: the stand-in restarted a unit failed at its start limit"
+: >"$work/systemctl.log"
 dpkg_install server-dead "$comp_old" "$blit_old"
 expect_state server-dead "$old" "$old"
 apt_clean server-dead
-systemctl restart blit.service
+# Gitea #208: no restart by hand; the postinst started the failed unit.
+grep -q 'start blit.service' "$work/systemctl.log" ||
+    fail "server-dead: dpkg --install of $old did not start the failed unit"
 wait_api server-dead
 back server-dead
 api GET /v1/settings >"$work/settings.json" || fail "server-dead: GET /v1/settings at $old"
@@ -693,7 +752,7 @@ s = json.load(open(sys.argv[1]))
 assert (s.get("effective") or {}).get("pointer", {}).get("shape") == "hand", s.get("effective", {}).get("pointer")
 ' "$work/settings.json" || fail "server-dead: $old does not apply the pointer setting $version saved"
 kept server-dead
-echo "case server-dead: update-live.sh timed out, then was refused for $old (no API); dpkg --install of the $old pair and a restart: the display back, the setting $version saved in effect"
+echo "case server-dead: update-live.sh timed out, then was refused for $old (no API); the unit failed at its start limit; dpkg --install of the $old pair alone (its postinst started the unit, #208): the display back, the setting $version saved in effect"
 smoke_stop
 cases=$((cases + 4))
 echo "ROLLBACK_RECOVERY_GATE_PASS version=$version previous=$old ($previous) cases=$cases smoke=passed operator_files_kept=1"

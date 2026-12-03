@@ -1038,7 +1038,7 @@ downgrade and exits 0, and the helper does not check what was installed).
 | smoke-fails | N-1 running | `update-live.sh --rollback-to` N-1 installs an N that comes up without its display | "smoke failed", then N-1 again through the API with its own signature, the display back as at N-1, exit 3 (from 0.3.135, Gitea #206; before, exit 1 with N left installed) |
 | smoke-rollback | that broken N | `update-live.sh` with N-1 | verified, the display back as at N-1, "smoke passed" (from 0.3.135, Gitea #207; before, its smoke check failed the repaired box) |
 | smoke-update | N-1 | `update-live.sh` with N, then a setting saved through the API | verified, smoke passed |
-| server-dead | N running | `update-live.sh` installs an N whose server exits at start | it times out; `update-live.sh` with N-1 is refused (no API); `dpkg --install` of the N-1 pair and `systemctl restart blit` bring the display back, with N's setting in effect |
+| server-dead | N running | `update-live.sh` installs an N whose server exits at start | it times out; `update-live.sh` with N-1 is refused (no API); the unit is left failed at its start limit; `dpkg --install` of the N-1 pair alone brings the display back (from 0.3.144 its postinst starts the failed unit, Gitea #208; before, `systemctl restart blit` was needed too), with N's setting in effect |
 
 ### Runbook
 
@@ -1077,9 +1077,11 @@ downgrade and exits 0, and the helper does not check what was installed).
   the host, `dpkg --install blit-compositor_<N-1>-1_amd64.deb
   blit_<N-1>-1_amd64.deb`, always both and the compositor first (from
   0.3.132 `blit` Breaks every newer compositor, so it cannot be unpacked
-  before the compositor is at its version: SR-13), then `systemctl restart
-  blit`. The restart is needed: the postinst does not start blit, and after
-  three failed starts in 60 s the unit stays failed (`StartLimitBurst=3`).
+  before the compositor is at its version: SR-13). After three failed
+  starts in 60 s the unit stays failed (`StartLimitBurst=3`); from 0.3.144
+  the postinst resets and starts a failed unit, so the install brings the
+  display back (Gitea #208). Installing a release before 0.3.144 needs
+  `systemctl restart blit` after it.
 - **dpkg was interrupted**: `dpkg --configure -a` finishes it. Installing
   either pair through the helper or with dpkg (the compositor first) also
   works. From 0.3.132 the helper stops dpkg after 600 s and says so in the
