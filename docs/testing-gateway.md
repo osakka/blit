@@ -259,9 +259,15 @@ staging with the helper above:
 - `blit.hibr_panes=1` starts one primary and three `desktop --join` clients
   across a Blit-owned `2x2` pane layout and requires four attached surfaces.
 - `blit.hibr_restart=1`, with `blit.hibr_panes=1`, kills Hibr's registered
-  primary owner after startup, requires Hibr's supervisor to restore the
-  primary session, then kills a join client and attaches a fresh join on the
-  next pane. It requires `HIBR_PRIMARY_RESTART_PASS`,
+  primary owner once the desktop is up, requires Hibr's supervisor to restore
+  the primary session, then kills a join client and attaches a fresh join on
+  the next pane. "Up" is the adapter's `owner_painted`, then Hibr's
+  `supervisor [blit]` process and 10 seconds more: before Hibr's desktop
+  opens, the owner is the session's own program, and killing it ends the
+  session and every join; the supervisor does not restart a desktop that
+  dies within 10 seconds of starting it. Under QEMU without KVM the desktop
+  takes about 45 seconds to draw. Once it has, the owner is the desktop
+  (`desktop [desktop::blit]`). It requires `HIBR_PRIMARY_RESTART_PASS`,
   `HIBR_JOIN_RECONNECT_PASS` and `HIBR_PANE_MATRIX_PASS`.
 - `blit.hibr_stock=1` uses the stock-session entrypoint rather than the
   dedicated window-control workload.

@@ -101,7 +101,7 @@ if [ "${BLIT_HIBR_RESTART_TEST:-0}" = 1 ]; then
     # The restart check kills Hibr's registered owner (ADR 0051), which only
     # the API provider registers: the packaged default is the terminal
     # provider (b79208c3), whose sessions report owner_pid 0.
-    pane_provider='"BLIT_HIBR_PROVIDER":"api",'
+    pane_provider='"BLIT_HIBR_PROVIDER":"api","HIBR_LOGLEVEL":"3",'
 fi
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_stock=1 "*)
@@ -498,7 +498,38 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
     fi
     if [ "${BLIT_HIBR_RESTART_TEST:-0}" = 1 ] && [ "$pane_matrix_pass" -eq 1 ]; then
         primary_session_id=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' /tmp/hibr-pane-1.json)
+        # Kill only a desktop that has started: until Hibr's desktop has
+        # drawn (the adapter's owner_painted) the session's program has not
+        # become its supervisor, and killing it ends the session and every
+        # join with it. A fixed wait made that race; under QEMU without KVM
+        # the desktop's start takes far longer than it did (Gitea #166).
+        waited=0
+        while :; do
+            primary_detail=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$primary_session_id" 2>/dev/null || true)
+            case "$primary_detail" in *'"owner_painted":true'*) break ;; esac
+            [ "$waited" -lt 900 ] || break
+            $b sleep 5
+            waited=$((waited + 5))
+        done
+        # And Hibr's supervisor does not restart a desktop that dies within
+        # 10 s of being started: the kill lands 10 s after it exists.
+        supervisor_seen=
+        while [ "$waited" -lt 900 ]; do
+            for c in /proc/[0-9]*/cmdline; do
+                case "$($b tr '\0' ' ' < "$c" 2>/dev/null)" in
+                    *"supervisor [blit]"*) supervisor_seen=1 ;;
+                esac
+            done
+            [ -z "$supervisor_seen" ] || break
+            $b sleep 5
+            waited=$((waited + 5))
+        done
+        $b sleep 10
+        waited=$((waited + 10))
         primary_detail=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$primary_session_id" 2>/dev/null || true)
+        owner_now=$(echo "$primary_detail" | $b sed -n 's/.*"owner_pid":\([0-9][0-9]*\).*/\1/p')
+        echo "HIBR_PRIMARY_OWNER pid=$owner_now is: $($b tr '\0' ' ' < "/proc/$owner_now/cmdline" 2>/dev/null) supervisor=${supervisor_seen:-none}"
+        echo "HIBR_PRIMARY_DESKTOP_UP waited=${waited}s owner=$(echo "$primary_detail" | $b sed -n 's/.*"owner_pid":\([0-9][0-9]*\).*/\1/p') painted=$(echo "$primary_detail" | $b sed -n 's/.*"owner_painted":\([a-z]*\).*/\1/p')"
         primary_pid=$(echo "$primary_detail" |
             $b sed -n 's/.*"process_id"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')
         desktop_pid=$(echo "$primary_detail" |
@@ -522,6 +553,17 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
         # grandchild, the desktop?).
         echo HIBR_PROCESS_TREE owner=$desktop_pid session_process=$primary_pid
         hibr_process_report
+        # For Hibr: is the owner spinning or blocked, and on what?
+        if [ -n "$desktop_pid" ] && [ -d "/proc/$desktop_pid" ]; then
+            echo "HIBR_OWNER_STATE pid=$desktop_pid"
+            echo "utime $($b cut -d ' ' -f 14 "/proc/$desktop_pid/stat")"
+            for i in 1 2 3; do
+                echo "wchan $($b cat "/proc/$desktop_pid/wchan" 2>/dev/null) syscall $($b cat "/proc/$desktop_pid/syscall" 2>/dev/null)"
+                $b sleep 0.5
+            done
+            echo "utime $($b cut -d ' ' -f 14 "/proc/$desktop_pid/stat") (1.5 s later)"
+            $b ls -l "/proc/$desktop_pid/fd" 2>/dev/null || true
+        fi
         if [ "$restart_pass" -eq 1 ]; then
             echo HIBR_PRIMARY_RESTART_TARGET pid=$desktop_pid process_id=$primary_pid
             $b kill -SEGV "$desktop_pid" 2>/dev/null || restart_pass=0
