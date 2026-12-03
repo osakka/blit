@@ -9,6 +9,31 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-03: 0.3.144 a crash-looped blit comes back on install
+
+- **Recovery (Gitea #208):** after three failed starts in 60 s
+  blit.service stays failed (`StartLimitBurst=3`), and installing a pair
+  that works left the display off until `systemctl restart blit`. The
+  postinst now resets and starts blit.service when it is enabled and
+  failed; a running unit is still restarted by the API after dpkg answers,
+  and a stopped one stays stopped. rollback_recovery_gate models the start
+  limit, and its server-dead case recovers with root's `dpkg --install`
+  of the N-1 pair alone; packages built without the change fail it.
+- **Also in this release (tests and docs only):** frame_descriptor_gate
+  checks that a resize keeps the picture's id (api.md says so); ADR 0244
+  (delegated frame tokens) kept as a paused draft.
+- **Found on the way:** under a 0002 umask the glyph gates' key
+  directories were group-writable, the store rightly refused them, and
+  five glyph gates failed; the gates now set those modes themselves.
+- **Gates:** `gates_all` 222/11, `gates_renderer` 96/1, `gates_renderer-gles`
+  72/0 at f6f5e973.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.143; verified (1
+  display, the login screen up, frames 2 -> 15).
+- **Published** to hibr-apt (efb9d33) under HOLD/done with hibr and
+  longwire.
+
 ## 2026-11-29: 0.3.143 a face per cell (ADR 0243 step 4)
 
 - **A face per cell (Gitea #212; the interface agreed with Hibr, whose half
