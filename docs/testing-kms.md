@@ -175,26 +175,47 @@ every report; button and wheel events remain independently routed.
 ## Two-output pixel gate
 
 The production KMS path has a separate capture fixture so visual validation is
-not inferred from HTTP state or the Hibr control path. Stage the current server
-and run:
+not inferred from HTTP state or the Hibr control path. The repository builds
+both of its inputs (Gitea #166), in a throwaway container of the build
+environment, from Debian packages:
+
+- `tools/qemu/build-fixture.sh build/qemu` makes `build/qemu/bzImage`, Linux
+  from Debian's `linux-source-7.3` (trixie-backports), `x86_64_defconfig`
+  plus `tools/probes/qemu-kernel.input.config`: VKMS, configfs, evdev, uinput
+  and PS/2 built in, no modules (Debian's own kernels do not build VKMS). It
+  also makes `build/qemu/initroot`: Debian's static busybox and an empty
+  `/blit-stage`. It is a kernel build: run it under the suite lock on a
+  shared host.
+- `tools/qemu/build-initramfs.sh build/qemu kms` stages `build/blit/blit-server`
+  (build it first), its glibc loader and libraries, the keyboard maps and
+  the probes into a copy of that tree, and packs `build/qemu/kms.cpio.gz`.
 
 ```sh
-tools/probes/stage_kms_qemu.sh /tmp/hibr-initroot-current
-(cd /tmp/hibr-initroot-current && \
-  find . -print | cpio -o -H newc | gzip -1 > /tmp/alpine-vkms-capture-initramfs.gz)
+tools/qemu/build-fixture.sh build/qemu
+tools/build-tcc.sh
+tools/qemu/build-initramfs.sh build/qemu kms
 qemu-system-x86_64 -M q35 -m 1024 -smp 2 \
-  -kernel /tmp/linux-vkms-build/arch/x86/boot/bzImage \
-  -initrd /tmp/alpine-vkms-capture-initramfs.gz \
+  -kernel build/qemu/bzImage -initrd build/qemu/kms.cpio.gz \
   -append 'console=ttyS0 init=/init vkms.create_default_dev=0' \
   -display none -serial stdio -monitor none -no-reboot
 ```
 
+Without KVM, QEMU emulates the guest: a run takes minutes, not seconds.
+
 `KMS_CAPTURE_PASS` requires two guest-generated PPMs, each with a 1024×768
 header and the exact 24-bit payload size. The TCC-built `ppm-assert` oracle
 also checks black background pixels and a known `READY` glyph in the expected
-cell origin on both displays. Display 47 also emits a U+2500 wide cell and
-the oracle requires foreground pixels in both eight-pixel halves, proving the
-renderer paints the logical two-cell width rather than only its first cell.
+cell origin on both displays. The first display also emits U+4E2D, two
+cells wide in `Blit-Unifont16.psf` (staged beside Terminus, with
+`BLIT_FONT_ROOT` pointing at both), and the oracle requires foreground pixels
+in both eight-pixel halves, proving the renderer paints the two-cell width
+rather than only its first cell (U+2500, used before, is one cell). A Kitty
+picture, one cell placed 4 pixels into the second row's first cell with the
+cursor hidden, must be red at (4,20). The display ids are read from
+`/v1/displays` (they were the DRM connector ids 47 and 48 on the kernel the
+fixture was written for; they are 49 and 50 on Linux 7.3); the markers keep
+the 47 and 48 names. A failed pixel oracle prints the capture's top-left
+64x40 pixels to the serial log.
 Distinct SHA-256 hashes remain an additional check that the two outputs are
 not the same buffer. The tiny VKMS kernel does
 not include 9p, so the PPMs are validated over the serial log; an empty host
@@ -317,8 +338,11 @@ store holds (`BLIT_GRAPHICS_MAX_IMAGES` + 1, so 4097 since ADR 0226 in
 0.3.65), then an upload one pixel wider than `BLIT_GRAPHICS_MAX_WIDTH`.
 Both sizes come from `src/blit_graphics.h`, so the probe follows the store.
 `KITTY_LIMITS_PASS` requires the session's `graphics_diagnostics` to report
-one eviction and one rejection; since ADR 0226 a picture past the count is
-refused, not evicted, so that expectation is out of date (Gitea #166).
+one eviction and one rejection. That still holds after ADR 0226: the
+incomplete uploads are pictures nothing shows, and one past the count frees
+the oldest of them (`graphics_memory.freed.unshown` 1, `evicted` 1); the
+refusals ADR 0226 added are for pictures that are shown. Checked on the gate
+display at 0.3.145 (Gitea #166).
 This mode is diagnostic-only and intentionally does not run the pixel oracle.
 
 The fixture accepts `blit.kitty_query=1` for the PTY acknowledgement gate. A

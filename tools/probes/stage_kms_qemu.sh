@@ -18,6 +18,9 @@ cp "$binary" "$stage/blit-stage/blit-server"
 strings "$stage/blit-stage/blit-server" | grep -Fx "$version" >/dev/null
 cp "$repo_root/assets/fonts/Blit-Terminus16.psf" \
     "$stage/blit-stage/fonts/Blit-Terminus16.psf"
+# The wide PSF beside it: the font root (BLIT_FONT_ROOT) holds both.
+cp "$repo_root/assets/fonts/Blit-Unifont16.psf" \
+    "$stage/blit-stage/fonts/Blit-Unifont16.psf"
 
 test -x "$stage/usr/bin/busybox"
 find "$stage/usr/bin/sh" -delete 2>/dev/null || true

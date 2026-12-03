@@ -243,6 +243,11 @@ struct BlitKms {
     unsigned long screenshot_frame;
     unsigned long screenshot_after;
     int screenshot_written;
+    /* Outputs already captured (BLIT_KMS_SCREENSHOT_DIR). A frame presents
+       only the outputs that changed, so each is captured at its own first
+       presentation past the threshold, and the capture is done when every
+       output that presents has one (Gitea #166). */
+    unsigned int screenshot_done_mask;
     BlitGles *gles;
     KmsGlesResources *gles_resources;
     /* ADR 0226: the picture texture cache's bytes (0: the default). */
@@ -2835,6 +2840,7 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
     if (capture) {
         for (i = 0; i < kms->output_count; ++i)
             if ((output_mask & (1U << i)) &&
+                !(kms->screenshot_done_mask & (1U << i)) &&
                 kms_output(kms, i)->info.presentation_state !=
                     BLIT_KMS_PRESENTATION_FAILED)
                 ++expected_captures;
@@ -2897,7 +2903,8 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
                 ++output_view_count;
         if (output_view_count != output->last_view_count)
             full_redraw = 1;
-        output_changed = full_redraw || capture ||
+        output_changed = full_redraw ||
+            (capture && !(kms->screenshot_done_mask & (1U << i))) ||
             (screenshot_output_mask & (1U << i)) != 0 ||
             pointer_affects_output;
         /* An animated effect due on this output: presented with the scene as
@@ -3247,8 +3254,9 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
         /* Capture the frame composed by this present call.  Capturing before
            the scene-buffer copy reads the previous scanout buffer and makes
            diagnostics disagree with the authoritative surface state. */
-        if (capture) {
+        if (capture && !(kms->screenshot_done_mask & (1U << i))) {
             write_screenshot(kms, output);
+            kms->screenshot_done_mask |= 1U << i;
             ++completed_captures;
         }
         {
@@ -3417,8 +3425,16 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
         }
     }
     ++kms->screenshot_frame;
-    if (capture && completed_captures >= expected_captures)
-        kms->screenshot_written = 1;
+    if (capture && completed_captures >= expected_captures) {
+        int pending = 0;
+        for (i = 0; i < kms->output_count; ++i)
+            if (!(kms->screenshot_done_mask & (1U << i)) &&
+                kms_output(kms, i)->info.presentation_state !=
+                    BLIT_KMS_PRESENTATION_FAILED)
+                pending = 1;
+        if (!pending)
+            kms->screenshot_written = 1;
+    }
     if (started != 0)
         fprintf(stderr, "blit: KMS present views=%d outputs=%d duration_us=%lld\n",
                 view_count, kms->output_count, kms_now_us() - started);

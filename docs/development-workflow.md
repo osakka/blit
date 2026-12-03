@@ -261,8 +261,8 @@ skipped with that reason rather than counted as a pass or a failure.
 
 QEMU is the repeatable multi-display oracle, and the runner never implies it:
 run `BLIT_QEMU_KERNEL=<a VKMS bzImage> tools/tests/qemu_hibr_lifecycle_gate.sh
-INITRAMFS` explicitly (without them it exits 77; neither the kernel nor the
-initramfs is built in this repository, see [KMS testing](testing-kms.md)). A physical host is
+INITRAMFS` explicitly (without them it exits 77; `tools/qemu/build-fixture.sh`
+and `tools/qemu/build-initramfs.sh` build both, see [KMS testing](testing-kms.md)). A physical host is
 evidence for that host and its current hardware only; it cannot prove untested
 monitor counts, refresh modes, GPUs, or input devices.
 

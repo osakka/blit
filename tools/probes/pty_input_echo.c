@@ -56,8 +56,6 @@ int main(int argc, char **argv)
                   "\033_Ga=p,i=8,z=2;\033\\"
                   "\033_Ga=t,f=24,s=2,v=1,i=9;/wAAAP8A\033\\"
                   "\033_Ga=p,i=9,x=-1,y=32,z=3;\033\\", stdout);
-        else
-            fputs("\033_Ga=p,i=7;\033\\", stdout);
     }
     if (kitty_limits) {
         /* One incomplete upload more than the store holds evicts exactly
@@ -78,8 +76,17 @@ int main(int argc, char **argv)
         fputs("\033Pq#1;2;100;0;0~#2;2;0;100;0~\033\\", stdout);
     fputs("READY", stdout);
     if (wide)
-        fputs("\342\224\200", stdout);
+        /* U+4E2D, two cells wide (Unifont); U+2500 is one cell. */
+        fputs("\344\270\255", stdout);
     fputs("\r\n", stdout);
+    if (kitty && !stack)
+        /* The picture on the row below READY, one cell 4 pixels into it,
+           the cursor left where it is (C=1): ppm-assert --kitty looks for
+           its red at (4,20) under the fixture's 8x16 Terminus, clear of
+           READY's glyphs and of the pane's first pixel. Placed without c
+           and r it would be its own size, one pixel. */
+        /* DECTCEM off first: the cursor waits in that cell, over it. */
+        fputs("\033[?25l\033_Ga=p,i=7,X=4,Y=4,c=1,r=1,C=1;\033\\", stdout);
     fflush(stdout);
     if (kitty_query) {
         unsigned char response[256];

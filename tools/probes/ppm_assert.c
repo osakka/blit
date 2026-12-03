@@ -29,8 +29,8 @@ static int has_wide_foreground(FILE *file)
     int left = 0;
     int right = 0;
     unsigned char rgb[3];
-    /* READY occupies columns 0..4. U+2500 starts at column 5 and
-       must paint both halves of its two-cell logical width. */
+    /* READY occupies columns 0..4. U+4E2D starts at column 5 and
+       must paint both halves of its two-cell width (Unifont 16x16). */
     for (y = 0; y < 16; ++y) {
         for (x = 40; x < 48; ++x)
             if (pixel(file, 16L + ((long)y * 1024L + x) * 3L, rgb) &&
@@ -44,10 +44,12 @@ static int has_wide_foreground(FILE *file)
     return left && right;
 }
 
+/* pty_input_echo --kitty places its red picture in the second row's first
+   cell, 4 pixels in (8x16 cells). */
 static int has_kitty_red(FILE *file)
 {
     unsigned char rgb[3];
-    return pixel(file, 16L + ((long)4 * 1024L + 4) * 3L, rgb) &&
+    return pixel(file, 16L + ((long)20 * 1024L + 4) * 3L, rgb) &&
         rgb[0] == 0xff && rgb[1] == 0x00 && rgb[2] == 0x00;
 }
 

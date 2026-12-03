@@ -2,7 +2,7 @@
 set -eu
 b=/usr/bin/busybox
 finish() { $b poweroff -f 2>/dev/null || $b halt -f 2>/dev/null || true; exit "$1"; }
-$b mkdir -p /sys /proc /tmp /tmp/guest-screenshots /tmp/host-screenshots
+$b mkdir -p /sys /proc /tmp /run /var/lib/blit /tmp/guest-screenshots /tmp/host-screenshots
 $b mount -t sysfs sysfs /sys 2>/dev/null || true
 $b mount -t proc proc /proc 2>/dev/null || true
 $b mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
@@ -39,6 +39,7 @@ if [ -n "$flip_timeout_arg" ]; then
 fi
 if [ -f /blit-stage/fonts/Blit-Terminus16.psf ]; then
     export BLIT_PSF_FONT=/blit-stage/fonts/Blit-Terminus16.psf
+    export BLIT_FONT_ROOT=/blit-stage/fonts
 fi
 if [ -e /dev/dri/card1 ]; then export BLIT_DRM_DEVICE=/dev/dri/card1; else export BLIT_DRM_DEVICE=/dev/dri/card0; fi
 loss_test=0
@@ -97,10 +98,19 @@ esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.kms_async=1 "*) async_pageflip_test=1; export BLIT_KMS_ASYNC_PAGEFLIP=1 ;;
 esac
-if [ "$visuals_test" -eq 1 ] || [ "$pixel_test" -eq 1 ]; then
+if [ "$pixel_test" -eq 1 ]; then
     # Capture after the effect, overlay, and session requests have had time
     # to reach a presented frame; frame zero is the pre-API blank modeset.
     export BLIT_KMS_SCREENSHOT_AFTER=8
+fi
+if [ "$visuals_test" -eq 1 ]; then
+    # Blit presents only what changes, so a frame count is no clock: an idle
+    # scene may never reach it (7 frames in all on Linux 7.3, Gitea #166).
+    # The capture waits for this file instead, made once the effect,
+    # overlay and sessions have settled; a marker on each display then
+    # presents both again, and each is captured at that presentation.
+    export BLIT_KMS_SCREENSHOT_READY_FILE=/tmp/visuals-ready
+    $b rm -f /tmp/visuals-ready
 fi
 if [ "$pixel_test" -eq 1 ]; then
     export BLIT_KMS_SCREENSHOT_READY_FILE=/tmp/pixel-ready
@@ -170,6 +180,29 @@ if [ "$high_refresh_test" -eq 1 ]; then
 fi
 graphics_inventory=$($b wget -qO- http://127.0.0.1:19191/v1/graphics || true)
 echo GRAPHICS; echo "$graphics_inventory"
+# On a failed pixel oracle, the capture's top-left 64x40 pixels go to the
+# serial log (one line per row, RGB hex), so the failure can be read.
+dump_corner() {   # PPM
+    echo "PPM_CORNER $1"
+    y=0
+    while [ "$y" -lt 40 ]; do
+        printf 'row %02d ' "$y"
+        $b dd if="$1" bs=192 count=1 iflag=skip_bytes skip=$((16 + y * 3072)) 2>/dev/null |
+            $b od -An -v -tx1 | $b tr -d ' \n'
+        echo
+        y=$((y + 1))
+    done
+}
+# The two outputs' display ids, in the order the server lists them (the
+# first is connector0's). They were the DRM connector object ids, 47 and 48,
+# on the kernel this fixture was written for; read them, not assume them.
+# The PASS and FAIL markers keep the 47 and 48 names.
+display_ids=$($b wget -qO- http://127.0.0.1:19191/v1/displays 2>/dev/null |
+    $b grep -o '"id":"display-[0-9]*"' | $b sed 's/.*"\(display-[0-9]*\)"/\1/' | $b awk '!seen[$0]++')
+d1=$(echo "$display_ids" | $b sed -n 1p)
+d2=$(echo "$display_ids" | $b sed -n 2p)
+echo DISPLAY_IDS first=$d1 second=$d2
+[ -n "$d1" ] && [ -n "$d2" ] || { echo KMS_CAPTURE_FAIL display_ids; finish 1; }
 graphics_pass=1
 echo "$graphics_inventory" | $b grep -q '"graphics_cards":\[' || graphics_pass=0
 echo "$graphics_inventory" | $b grep -q '"vendor":"' || graphics_pass=0
@@ -177,31 +210,39 @@ echo "$graphics_inventory" | $b grep -q '"device":"' || graphics_pass=0
 echo "$graphics_inventory" | $b grep -q '"driver":"' || graphics_pass=0
 echo "$graphics_inventory" | $b grep -q '"hardware_acceleration":' || graphics_pass=0
 if [ "$visuals_test" -eq 1 ]; then
-    # Pane effects (ADR 0186) are set in document.effects and covered by
-    # tools/tests/pane_effects_gate.rb on both compositors.
-    $b wget -qO /tmp/overlay.json --post-data='{"display_id":"display-47","x":2,"y":32,"width":4,"height":4,"color":"#0000ff","opacity":100}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/overlays || true
+    # Pane effects (ADR 0186) are set in document.effects, by connector and
+    # pane; pane_effects_gate.rb checks their pixels on both compositors.
+    # Here full-intensity scanlines on the first display's first pane give the
+    # capture the black odd rows ppm-assert --visuals looks for. A fresh
+    # guest has no document, so the first write names no revision.
+    visuals_connector=$($b wget -qO- http://127.0.0.1:19191/v1/displays/$d1 2>/dev/null |
+        $b sed -n 's/.*"connector":"\([^"]*\)".*/\1/p')
+    echo VISUAL_CONNECTOR "$visuals_connector"
+    /blit-stage/http-put 19191 /v1/settings "{\"document\":{\"version\":1,\"effects\":{\"$visuals_connector\":{\"1\":{\"scanlines\":{\"intensity\":100}}}}}}" > /tmp/effects.json || true
+    echo VISUAL_EFFECTS; $b cat /tmp/effects.json 2>/dev/null || true
+    $b wget -qO /tmp/overlay.json --post-data="{\"display_id\":\"$d1\",\"x\":2,\"y\":32,\"width\":4,\"height\":4,\"color\":\"#0000ff\",\"opacity\":100}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/overlays || true
     echo VISUAL_OVERLAY; $b cat /tmp/overlay.json 2>/dev/null || true
 fi
-pixel_display_id=display-47
+pixel_display_id=$d1
 if [ "$pixel_stream_240_test" -eq 1 ]; then
-    pixel_display_id=display-48
+    pixel_display_id=$d2
 fi
 if [ "$stack_test" -eq 1 ]; then
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--wide","--kitty","--stack"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--wide\",\"--kitty\",\"--stack\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 elif [ "$kitty_limits_test" -eq 1 ]; then
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--kitty-limits"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--kitty-limits\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 elif [ "$kitty_query_test" -eq 1 ]; then
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--kitty-query"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--kitty-query\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 elif [ "$sixel_test" -eq 1 ]; then
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--sixel"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--sixel\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 elif [ "$visuals_test" -eq 1 ]; then
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--wide"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--wide\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 elif [ "$pixel_test" -eq 1 ]; then
     $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--wide\"],\"surface_mode\":\"terminal\",\"display_id\":\"$pixel_display_id\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 else
-    $b wget -qO /tmp/one.json --post-data='{"command":"/blit-stage/pty-input-echo","arguments":["--wide","--kitty"],"surface_mode":"terminal","display_id":"display-47","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/one.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"arguments\":[\"--wide\",\"--kitty\"],\"surface_mode\":\"terminal\",\"display_id\":\"$d1\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 fi
-$b wget -qO /tmp/two.json --post-data='{"command":"/blit-stage/pty-input-echo","surface_mode":"terminal","display_id":"display-48","surface":{"width":128,"height":48}}' --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+$b wget -qO /tmp/two.json --post-data="{\"command\":\"/blit-stage/pty-input-echo\",\"surface_mode\":\"terminal\",\"display_id\":\"$d2\",\"surface\":{\"width\":128,\"height\":48}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
 if [ "$pixel_test" -eq 1 ]; then
     pixel_session=$($b sed -n 's/.*"id":"\([^"]*\)".*/\1/p' /tmp/one.json)
     if [ -n "$pixel_session" ] && {
@@ -265,7 +306,14 @@ fi
 # enough time to produce their first content before the capture predicate is
 # evaluated; a fixed short sleep made the visual gate depend on QEMU TCG load.
 $b sleep 12
-echo ONE; $b cat /tmp/one.json; echo TWO; $b cat /tmp/two.json
+echo ONE; $b cat /tmp/one.json 2>/dev/null || true; echo TWO; $b cat /tmp/two.json 2>/dev/null || true
+if [ "$visuals_test" -eq 1 ]; then
+    $b touch /tmp/visuals-ready
+    for d in "$d1" "$d2"; do
+        $b wget -qO /dev/null --post-data="{\"display_id\":\"$d\",\"x\":1016,\"y\":760,\"width\":4,\"height\":4,\"color\":\"#808080\",\"opacity\":100}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/overlays || true
+    done
+    $b sleep 4
+fi
 kitty_limits_pass=1
 if [ "$kitty_limits_test" -eq 1 ]; then
     limits_session=$($b wget -qO- http://127.0.0.1:19191/v1/terminal-sessions/1 || true)
@@ -297,7 +345,7 @@ if [ "$recovery_test" -eq 1 ]; then
     fi
 fi
 echo GUEST_SCREENSHOTS; $b ls -l /tmp/guest-screenshots 2>/dev/null || true
-for shot in /tmp/guest-screenshots/display-47.ppm /tmp/guest-screenshots/display-48.ppm; do
+for shot in /tmp/guest-screenshots/$d1.ppm /tmp/guest-screenshots/$d2.ppm; do
     if [ -f "$shot" ]; then
         echo FRAME_FILE; $b sha256sum "$shot"; $b od -An -t u1 -N 32 "$shot"
     fi
@@ -318,24 +366,24 @@ if [ "$kitty_query_test" -eq 1 ]; then
     finish 1
 fi
 if [ "$loss_test" -eq 1 ]; then
-    /blit-stage/ppm-assert /tmp/guest-screenshots/display-48.ppm && echo PPM_DISPLAY_48_SURVIVOR_PASS || { echo PPM_DISPLAY_48_SURVIVOR_FAIL; finish 1; }
+    /blit-stage/ppm-assert /tmp/guest-screenshots/$d2.ppm && echo PPM_DISPLAY_48_SURVIVOR_PASS || { echo PPM_DISPLAY_48_SURVIVOR_FAIL; finish 1; }
 elif [ "$stack_test" -eq 1 ]; then
-    /blit-stage/ppm-assert /tmp/guest-screenshots/display-47.ppm --wide --green && echo PPM_DISPLAY_47_WIDE_STACK_CLIP_PASS || { echo PPM_DISPLAY_47_WIDE_STACK_CLIP_FAIL; finish 1; }
+    /blit-stage/ppm-assert /tmp/guest-screenshots/$d1.ppm --wide --green && echo PPM_DISPLAY_47_WIDE_STACK_CLIP_PASS || { echo PPM_DISPLAY_47_WIDE_STACK_CLIP_FAIL; dump_corner /tmp/guest-screenshots/$d1.ppm; finish 1; }
 elif [ "$sixel_test" -eq 1 ]; then
-    /blit-stage/ppm-assert /tmp/guest-screenshots/display-47.ppm --sixel && echo PPM_DISPLAY_47_SIXEL_PASS || { echo PPM_DISPLAY_47_SIXEL_FAIL; finish 1; }
+    /blit-stage/ppm-assert /tmp/guest-screenshots/$d1.ppm --sixel && echo PPM_DISPLAY_47_SIXEL_PASS || { echo PPM_DISPLAY_47_SIXEL_FAIL; dump_corner /tmp/guest-screenshots/$d1.ppm; finish 1; }
 elif [ "$visuals_test" -eq 1 ]; then
-    /blit-stage/ppm-assert /tmp/guest-screenshots/display-47.ppm --visuals && echo PPM_DISPLAY_47_VISUALS_PASS || { echo PPM_DISPLAY_47_VISUALS_FAIL; finish 1; }
+    /blit-stage/ppm-assert /tmp/guest-screenshots/$d1.ppm --visuals && echo PPM_DISPLAY_47_VISUALS_PASS || { echo PPM_DISPLAY_47_VISUALS_FAIL; dump_corner /tmp/guest-screenshots/$d1.ppm; finish 1; }
 elif [ "$pixel_test" -eq 1 ]; then
     echo PPM_DISPLAY_47_API_PIXEL_NOT_USED
 else
-    /blit-stage/ppm-assert /tmp/guest-screenshots/display-47.ppm --wide --kitty && echo PPM_DISPLAY_47_WIDE_KITTY_PASS || { echo PPM_DISPLAY_47_WIDE_KITTY_FAIL; finish 1; }
+    /blit-stage/ppm-assert /tmp/guest-screenshots/$d1.ppm --wide --kitty && echo PPM_DISPLAY_47_WIDE_KITTY_PASS || { echo PPM_DISPLAY_47_WIDE_KITTY_FAIL; dump_corner /tmp/guest-screenshots/$d1.ppm; finish 1; }
 fi
-/blit-stage/ppm-assert /tmp/guest-screenshots/display-48.ppm && echo PPM_DISPLAY_48_PASS || { echo PPM_DISPLAY_48_FAIL; finish 1; }
-$b wget -qO /tmp/api-display-47.bmp http://127.0.0.1:19191/v1/diagnostics/screenshots/display-47 || true
+/blit-stage/ppm-assert /tmp/guest-screenshots/$d2.ppm && echo PPM_DISPLAY_48_PASS || { echo PPM_DISPLAY_48_FAIL; finish 1; }
+$b wget -qO /tmp/api-$d1.bmp http://127.0.0.1:19191/v1/diagnostics/screenshots/$d1 || true
 api_screenshot_pass=0
-if [ -f /tmp/api-display-47.bmp ]; then
-    api_magic=$($b od -An -t x1 -N 2 /tmp/api-display-47.bmp | $b tr -d ' \n')
-    api_size=$($b wc -c /tmp/api-display-47.bmp | $b cut -d ' ' -f 1)
+if [ -f /tmp/api-$d1.bmp ]; then
+    api_magic=$($b od -An -t x1 -N 2 /tmp/api-$d1.bmp | $b tr -d ' \n')
+    api_size=$($b wc -c /tmp/api-$d1.bmp | $b cut -d ' ' -f 1)
     if [ "$api_magic" = "424d" ] && [ "$api_size" -gt 3145728 ] && [ "$api_size" -le 67108864 ]; then
         api_screenshot_pass=1
         echo KMS_API_SCREENSHOT_PASS size=$api_size
@@ -350,13 +398,13 @@ size1=0
 size2=0
 hash1=
 hash2=
-if [ -f /tmp/guest-screenshots/display-47.ppm ]; then
-    size1=$($b wc -c /tmp/guest-screenshots/display-47.ppm | $b cut -d ' ' -f 1)
-    hash1=$($b sha256sum /tmp/guest-screenshots/display-47.ppm | $b cut -d ' ' -f 1)
+if [ -f /tmp/guest-screenshots/$d1.ppm ]; then
+    size1=$($b wc -c /tmp/guest-screenshots/$d1.ppm | $b cut -d ' ' -f 1)
+    hash1=$($b sha256sum /tmp/guest-screenshots/$d1.ppm | $b cut -d ' ' -f 1)
 fi
-if [ -f /tmp/guest-screenshots/display-48.ppm ]; then
-    size2=$($b wc -c /tmp/guest-screenshots/display-48.ppm | $b cut -d ' ' -f 1)
-    hash2=$($b sha256sum /tmp/guest-screenshots/display-48.ppm | $b cut -d ' ' -f 1)
+if [ -f /tmp/guest-screenshots/$d2.ppm ]; then
+    size2=$($b wc -c /tmp/guest-screenshots/$d2.ppm | $b cut -d ' ' -f 1)
+    hash2=$($b sha256sum /tmp/guest-screenshots/$d2.ppm | $b cut -d ' ' -f 1)
 fi
 capture_pass=0
 if [ "$loss_test" -eq 1 ]; then

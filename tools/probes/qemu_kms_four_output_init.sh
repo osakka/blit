@@ -8,7 +8,7 @@ finish() {
     exit "$code"
 }
 
-$b mkdir -p /sys /proc /tmp
+$b mkdir -p /sys /proc /tmp /run /var/lib/blit
 $b mount -t sysfs sysfs /sys 2>/dev/null || true
 $b mount -t proc proc /proc 2>/dev/null || true
 $b mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
@@ -41,6 +41,7 @@ export BLIT_DRM_DEVICE=/dev/dri/card0
 export BLIT_KMS_TRACE_TIMING=1
 export BLIT_KMS_TRACE_PHASES=1
 export BLIT_PSF_FONT=/blit-stage/fonts/Blit-Terminus16.psf
+export BLIT_FONT_ROOT=/blit-stage/fonts
 BLIT_DISPLAY_BACKEND=kms BLIT_BIND_ADDRESS=127.0.0.1 \
     /blit-stage/ld-linux-x86-64.so.2 \
     --library-path /blit-stage:/blit-stage/lib \

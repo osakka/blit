@@ -27,6 +27,9 @@ test -f "$repo_root/hibr/blit-stock-session.hibr"
 mkdir -p "$stage/blit-stage/fonts"
 cp "$repo_root/assets/fonts/Blit-Terminus16.psf" \
     "$stage/blit-stage/fonts/Blit-Terminus16.psf"
+# The wide PSF beside it: the font root (BLIT_FONT_ROOT) holds both.
+cp "$repo_root/assets/fonts/Blit-Unifont16.psf" \
+    "$stage/blit-stage/fonts/Blit-Unifont16.psf"
 cp "$repo_root/hibr/blit-console.hibr" "$stage/blit-stage/blit-console.hibr"
 cp "$repo_root/hibr/blit-session.hibr" "$stage/blit-stage/blit-session.hibr"
 cp "$repo_root/hibr/blit-hibr-console.hibr" "$stage/blit-stage/blit-hibr-console.hibr"
@@ -50,10 +53,10 @@ grep -q 'input-gamepad' "$stage/init"
 
 test -x "$hibr_root/build/hibr"
 test -d "$hibr_root/build/mods"
-test -d "$hibr_root/examples/desktop"
+test -d "$hibr_root/programs/desktop"   # examples/desktop before Hibr 0.99.211
 cp "$hibr_root/build/hibr" "$stage/blit-stage/hibr"
 cp -a "$hibr_root/build/mods/." "$stage/blit-stage/mods/"
-cp -a "$hibr_root/examples/desktop/." "$stage/blit-stage/"
+cp -a "$hibr_root/programs/desktop/." "$stage/blit-stage/"
 
 # Probe executables are part of the repository contract, not opaque artifacts
 # copied from an earlier initramfs. Rebuild every helper used by the Hibr and

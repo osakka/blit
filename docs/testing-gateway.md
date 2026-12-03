@@ -193,8 +193,8 @@ through `tools/tests/font_fallback_gate.sh`.
 
 The QEMU input gate needs the kernel fragment in
 `tools/probes/qemu-kernel.input.config` (`CONFIG_INPUT_EVDEV=y`,
-`CONFIG_MOUSE_PS2=y`, `CONFIG_INPUT_UINPUT=y`) merged into the fixture
-kernel.
+`CONFIG_MOUSE_PS2=y`, `CONFIG_INPUT_UINPUT=y`, and the VKMS lines) merged
+into the fixture kernel; `tools/qemu/build-fixture.sh` does that.
 
 ### Network bounds
 
@@ -269,14 +269,21 @@ staging with the helper above:
 The host wrapper boots a packed initramfs, asserts every marker (including
 `LAYOUT_MATRIX_PASS`), and rejects a clean QEMU poweroff when any is missing.
 It boots with `blit.hibr_panes=1 blit.hibr_restart=1` fixed; the other modes
-above need a QEMU command of your own. It needs a VKMS kernel in
-`BLIT_QEMU_KERNEL` (default `/tmp/linux-vkms-build/...`); neither that
-kernel nor the Alpine initroot is built in this repository, and the Hibr
-staging does not follow Hibr's current layout (Gitea #166):
+above need a QEMU command of your own. Both inputs are built here (Gitea
+#166): the kernel by `tools/qemu/build-fixture.sh`, and the initramfs by
+`tools/qemu/build-initramfs.sh FIXTURE hibr HIBR_GIT_DIR REF`. That exports
+Hibr at REF, builds it with `PREFIX=/usr` as its package does (run as root,
+Hibr loads modules only from `/usr/lib/hibr`, not `HIBR_MODPATH`) and
+installs its modules and Blit's `console-blit.so` there. The restart variant
+starts its panes with `BLIT_HIBR_PROVIDER=api`: the restart check kills
+Hibr's registered owner, which only the API provider registers. Without KVM
+the run takes minutes; give it `BLIT_QEMU_TIMEOUT`:
 
 ```sh
-BLIT_QEMU_KERNEL=/path/to/bzImage \
-  tools/tests/qemu_hibr_lifecycle_gate.sh /tmp/blit-input.initramfs.gz
+tools/qemu/build-fixture.sh build/qemu
+tools/qemu/build-initramfs.sh build/qemu hibr ~/hibr v0.99.567
+BLIT_QEMU_KERNEL=build/qemu/bzImage BLIT_QEMU_TIMEOUT=1800 \
+  tools/tests/qemu_hibr_lifecycle_gate.sh build/qemu/hibr.cpio.gz
 ```
 
 ## Build

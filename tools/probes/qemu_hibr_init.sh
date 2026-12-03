@@ -6,7 +6,7 @@ finish() {
     $b poweroff -f 2>/dev/null || $b halt -f 2>/dev/null || true
     exit "$code"
 }
-$b mkdir -p /sys /proc /tmp
+$b mkdir -p /sys /proc /tmp /run /var/lib/blit
 $b mount -t sysfs sysfs /sys 2>/dev/null || true
 $b mount -t proc proc /proc 2>/dev/null || true
 $b mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
@@ -51,6 +51,7 @@ else
 fi
 if [ -f /blit-stage/fonts/Blit-Terminus16.psf ]; then
     export BLIT_PSF_FONT=/blit-stage/fonts/Blit-Terminus16.psf
+    export BLIT_FONT_ROOT=/blit-stage/fonts
 fi
 export TERM=xterm-256color
 export BLIT_KMS_TRACE_PHASES=1
@@ -79,11 +80,28 @@ case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_restart=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_RESTART_TEST=1 ;;
 esac
 BLIT_HIBR_PANE_WORKLOAD=/blit-stage/hibr_window_workload.hibr
+pane_provider=
+# For Hibr (Gitea #166): every process, Hibr renames its own with brackets
+# ("hold: blit", "supervisor [blit]", "desktop [blit]"), and the supervision
+# settings each Hibr process was given.
+hibr_process_report() {
+    $b ps -o pid,ppid,stat,comm,args 2>/dev/null | $b grep -v " \[k\|kworker\|ksoftirq\|migration\|rcu_\|cpuhp\|idle_inject" || true
+    for env in /proc/[0-9]*/environ; do
+        pid=${env#/proc/}; pid=${pid%/environ}
+        $b grep -q hibr "/proc/$pid/cmdline" 2>/dev/null || continue
+        vars=$($b tr '\0' '\n' < "$env" 2>/dev/null | $b grep -E '^(DT_SUPERVISE|DT_TESTIDLE|XDG_STATE_HOME|HOME)=' | $b tr '\n' ' ')
+        echo "env $pid: ${vars:-(none of DT_SUPERVISE DT_TESTIDLE XDG_STATE_HOME HOME)}"
+    done
+}
 if [ "${BLIT_HIBR_RESTART_TEST:-0}" = 1 ]; then
     # The lifecycle variant must exercise the real held Hibr desktop and its
     # --join path. The small window workload is intentionally retained for the
     # pane matrix because it is faster and does not claim desktop ownership.
     BLIT_HIBR_PANE_WORKLOAD=/blit-stage/blit-session.hibr
+    # The restart check kills Hibr's registered owner (ADR 0051), which only
+    # the API provider registers: the packaged default is the terminal
+    # provider (b79208c3), whose sessions report owner_pid 0.
+    pane_provider='"BLIT_HIBR_PROVIDER":"api",'
 fi
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_stock=1 "*)
@@ -440,12 +458,12 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
     fi
     # Keep argument construction explicit: it is part of the acceptance
     # evidence for primary versus auxiliary Hibr invocation.
-    $b wget -qO /tmp/hibr-pane-1.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--name\",\"display-47\"],\"environment\":{\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-1.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane1\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/hibr-pane-1.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--name\",\"display-47\"],\"environment\":{$pane_provider\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-1.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane1\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
     primary_id=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' /tmp/hibr-pane-1.json)
     $b sleep 3
-    $b wget -qO /tmp/hibr-pane-2.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane2\"],\"environment\":{\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-2.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane2\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
-    $b wget -qO /tmp/hibr-pane-3.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane3\"],\"environment\":{\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-3.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane3\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
-    $b wget -qO /tmp/hibr-pane-4.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane4\"],\"environment\":{\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-4.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane4\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/hibr-pane-2.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane2\"],\"environment\":{$pane_provider\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-2.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane2\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/hibr-pane-3.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane3\"],\"environment\":{$pane_provider\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-3.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane3\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+    $b wget -qO /tmp/hibr-pane-4.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane4\"],\"environment\":{$pane_provider\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-4.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane4\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
     $b sleep 10
     pane_matrix_pass=1
     echo HIBR_PANE_MATRIX_SESSIONS
@@ -491,10 +509,26 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
         [ "$desktop_pid" != "$primary_pid" ] || desktop_pid=
         restart_pass=1
         [ -n "$desktop_pid" ] || restart_pass=0
+        joins_before_restart=
+        for n in 2 3 4; do
+            sid=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' "/tmp/hibr-pane-$n.json")
+            st=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$sid" 2>/dev/null |
+                $b sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+            joins_before_restart="$joins_before_restart pane$n=$st"
+        done
+        echo HIBR_JOINS_BEFORE_RESTART$joins_before_restart
+        # For Hibr: the process tree the restart check kills into (is the
+        # registered owner the hold program's child, the supervisor, or its
+        # grandchild, the desktop?).
+        echo HIBR_PROCESS_TREE owner=$desktop_pid session_process=$primary_pid
+        hibr_process_report
         if [ "$restart_pass" -eq 1 ]; then
             echo HIBR_PRIMARY_RESTART_TARGET pid=$desktop_pid process_id=$primary_pid
             $b kill -SEGV "$desktop_pid" 2>/dev/null || restart_pass=0
-            $b sleep 15
+            $b sleep 2
+            echo HIBR_PROCESS_TREE_AFTER_KILL
+            hibr_process_report
+            $b sleep 13
         fi
         restart_state=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$primary_session_id" |
             $b sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
@@ -506,13 +540,24 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
             pane_matrix_pass=0
         fi
         join_reconnect_pass=1
+        # Each pane's state after the restart, before any join is touched:
+        # on a failure it tells a join lost to the restart from one lost to
+        # the kill below.
+        join_states_before=
+        for n in 2 3 4; do
+            sid=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' "/tmp/hibr-pane-$n.json")
+            st=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$sid" 2>/dev/null |
+                $b sed -n 's/.*"state":"\([^"]*\)".*/\1/p')
+            join_states_before="$join_states_before pane$n=$st"
+        done
+        join_kill_status=
         join_session_id=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' /tmp/hibr-pane-2.json)
         join_detail=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$join_session_id" 2>/dev/null || true)
         join_pid=$(echo "$join_detail" |
             $b sed -n 's/.*"process_id"[ ]*:[ ]*\([0-9][0-9]*\).*/\1/p')
         [ -n "$join_pid" ] || join_reconnect_pass=0
         if [ "$join_reconnect_pass" -eq 1 ]; then
-            $b kill -KILL "$join_pid" 2>/dev/null || join_reconnect_pass=0
+            $b kill -KILL "$join_pid" 2>/dev/null || { join_reconnect_pass=0; join_kill_status=failed; }
             $b sleep 3
         fi
         join_state=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$join_session_id" |
@@ -522,7 +567,7 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
         [ "$join_state" = failed ] || join_reconnect_pass=0
         [ "$primary_after_join" = running ] || join_reconnect_pass=0
         if [ "$join_reconnect_pass" -eq 1 ] && [ -n "$pane5" ]; then
-            $b wget -qO /tmp/hibr-pane-rejoin.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane5\"],\"environment\":{\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-rejoin.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane5\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
+            $b wget -qO /tmp/hibr-pane-rejoin.json --post-data="{\"command\":\"/blit-stage/hibr\",\"arguments\":[\"$BLIT_HIBR_PANE_WORKLOAD\",\"--session\",\"blit\",\"--join\",\"--name\",\"$pane5\"],\"environment\":{$pane_provider\"BLIT_HIBR_ADAPTER\":\"/blit-stage/mods/console-blit.so\",\"DT_LOG\":\"/tmp/hibr-pane-rejoin.log\"},\"surface_mode\":\"terminal\",\"pane_id\":\"$pane5\",\"surface\":{\"width\":64,\"height\":24}}" --header='Content-Type: application/json' http://127.0.0.1:19191/v1/terminal-sessions || true
             rejoin_id=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' /tmp/hibr-pane-rejoin.json)
             $b sleep 8
             rejoin_state=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$rejoin_id" |
@@ -534,7 +579,19 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
         if [ "$join_reconnect_pass" -eq 1 ]; then
             echo HIBR_JOIN_RECONNECT_PASS
         else
-            echo HIBR_JOIN_RECONNECT_FAIL join_pid=$join_pid join_state=$join_state primary_state=$primary_after_join rejoin_state=${rejoin_state:-}
+            echo HIBR_JOIN_RECONNECT_FAIL join_pid=$join_pid join_state=$join_state primary_state=$primary_after_join rejoin_state=${rejoin_state:-} before:$join_states_before kill=${join_kill_status:-sent} pane5=${pane5:-}
+            echo HIBR_JOIN_REJOIN_RESPONSE; $b cat /tmp/hibr-pane-rejoin.json 2>/dev/null || true; echo
+            # The supervisor writes a line to the session's desktop.log for
+            # each death of the desktop, and whether it starts it again.
+            for log in $($b find / \( -path /proc -o -path /sys \) -prune -o -name desktop.log -print 2>/dev/null); do
+                echo "--- $log"; $b tail -30 "$log"
+            done
+            echo HIBR_JOIN_DETAIL; echo "$join_detail"
+            $b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$join_session_id" 2>/dev/null || true; echo
+            for log in /tmp/hibr-pane-1.log /tmp/hibr-pane-2.log /tmp/hibr-pane-3.log; do
+                echo "--- $log"; $b tail -40 "$log" 2>/dev/null || true
+            done
+            echo "--- /tmp/blit.log"; $b grep -v "KMS phase\|KMS present" /tmp/blit.log 2>/dev/null | $b tail -60 || true
             pane_matrix_pass=0
         fi
     fi
