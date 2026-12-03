@@ -75,7 +75,7 @@ Dir.mktmpdir('blit-glyph-signature') do |work|
   built = system('tcc', '-std=c99', *BuildFlags.cflags('font'), *sources, *BuildFlags.libs('font'), '-lm', '-o', unit)
   check(built, 'the unit builds with tcc')
   unit_work = File.join(work, 'unit-work')
-  Dir.mkdir(unit_work)
+  Dir.mkdir(unit_work, 0o755)   # explicit: the store refuses a directory others can write (a 0002 umask)
   out, err, status = Open3.capture3(unit, unit_work, F::NERD_FONT, F::SYMBOLS_FONT, names_path)
   warn err unless err.empty?
   check(status.success? && out.start_with?('GLYPH_SIGNATURE_UNIT_PASS'), "the unit: #{out.strip}")

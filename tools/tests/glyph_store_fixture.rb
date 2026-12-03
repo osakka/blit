@@ -61,6 +61,10 @@ module GlyphStoreFixture
     sign = File.join(work, 'blit-sign')
     system(File.join(ROOT, 'tools/build-tcc.sh'), sign, 'sign', out: File::NULL) or abort 'blit-sign did not build'
     FileUtils.mkdir_p([File.join(work, 'keys'), File.join(work, 'other')])
+    # The server reads keys only from a directory no group or other may
+    # write (strict, SR-2); set it, rather than inherit whatever the caller's
+    # umask makes of mkdir (0002 makes it 0775 and every import is refused).
+    File.chmod(0o755, File.join(work, 'keys'), File.join(work, 'other'))
     k = { sign: sign, keys: File.join(work, 'keys'), secret: File.join(work, 'gate.secret'),
           other_secret: File.join(work, 'other.secret') }
     system(sign, 'keygen', k[:secret], File.join(work, 'keys/gate-1.pub'), out: File::NULL) or abort 'keygen'
