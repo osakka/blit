@@ -9,6 +9,31 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-03: 0.3.145 QEMU fixtures build here and pass again
+
+- **QEMU/VKMS fixtures (Gitea #166):** `tools/qemu/build-fixture.sh`
+  builds the kernel (Debian's linux-source-7.3, VKMS built in) and a
+  busybox initroot; `tools/qemu/build-initramfs.sh` stages Blit, or Blit
+  with Hibr built at a ref, into a packed initramfs. The probes and inits
+  follow Linux 7.3 (display ids from `/v1/displays`), Hibr's current layout
+  (`programs/desktop`, modules in `/usr/lib/hibr`) and a real two-cell
+  glyph (U+4E2D). The Hibr restart check now waits for the desktop to be up
+  under its supervisor before killing the owner; under TCG it had killed
+  the session's program while the desktop was still starting. Booted on
+  Linux 7.3.4: KMS_CAPTURE_PASS (plain and visuals), KMS_KITTY_LIMITS_PASS,
+  QEMU_HIBR_LIFECYCLE_PASS with Hibr v0.99.567.
+- **Screenshots per output:** `BLIT_KMS_SCREENSHOT_DIR` captures each
+  output at its own first presentation past the threshold; it captured
+  only the outputs of one frame, so an output that presented later had none.
+- **Gates:** `gates_all` 222/11, `gates_renderer` 96/1, `gates_renderer-gles`
+  72/0 at c14c4631.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.144; verified (2
+  displays, the login screen up, frames 2 -> 15).
+- **Published** to hibr-apt (fe273fe) under HOLD/done with hibr and
+  my-vpn-28.
+
 ## 2026-12-03: 0.3.144 a crash-looped blit comes back on install
 
 - **Recovery (Gitea #208):** after three failed starts in 60 s
