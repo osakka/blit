@@ -9,6 +9,24 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-04: 0.3.146 the attach reassert reports only real failures
+
+- **Attach reassert (Gitea #218):** when a Hibr session's own process had
+  exited (its launcher, the session living on in a hold), Blit still
+  printed "attach reassert signal ... failed" with a leftover errno on
+  every 250 ms retry, though it had sent no signal. It now reports only a
+  kill() it made, with that call's errno; the hibr_resize_discovery
+  diagnostic gains `exited=`. New hibr_exited_reassert_gate: 0.3.145
+  printed the line 15 times in 4 s; 0.3.146 none.
+- **Gates:** `gates_all` 223/11, `gates_renderer` 96/1, `gates_renderer-gles`
+  72/0 at a72d8b4f.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 12 cases; signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.145; verified (2
+  displays, the login screen up, frames 3 -> 16).
+- **Published** to hibr-apt (b16b442) under HOLD/done with hibr and
+  my-vpn-28.
+
 ## 2026-12-03: 0.3.145 QEMU fixtures build here and pass again
 
 - **QEMU/VKMS fixtures (Gitea #166):** `tools/qemu/build-fixture.sh`
