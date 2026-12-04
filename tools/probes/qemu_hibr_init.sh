@@ -80,6 +80,7 @@ case " $($b cat /proc/cmdline 2>/dev/null || true) " in
 esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_relayout=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_RELAYOUT_TEST=1 ;;
+    *" blit.hibr_relayout=2 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_RELAYOUT_TEST=1; BLIT_HIBR_RELAYOUT_STACK=1 ;;
 esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_font_sizes=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_FONT_SIZES_TEST=1 ;;
@@ -528,6 +529,17 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
             /blit-stage/http-put 19191 /v1/fonts "{\"size_px\":$size}" \
                 > /tmp/relayout-font-$step.json 2>&1 || true
             $b sleep 60
+            # Variant 2: a join directly below the primary, columns in
+            # common, and another to the right of that one, so the bottom
+            # edge's follow and a moved view carrying its neighbour are
+            # both exercised (Hibr #409's own shape).
+            if [ "$step" -eq 1 ] && [ "${BLIT_HIBR_RELAYOUT_STACK:-0}" = 1 ]; then
+                hold_clients > /tmp/relayout-0.txt
+                prim_rows=$($b awk '$6 == 1 { print $4 }' /tmp/relayout-0.txt)
+                below_cols=$($b awk '$1 == "pane-display-49-3" { print $5 }' /tmp/relayout-0.txt)
+                /blit-stage/hibr -c "mod load /usr/lib/hibr/hold.so; hold move blit pane-display-49-3 $prim_rows 0; hold move blit pane-display-49-2 $prim_rows $below_cols" 2>&1 || true
+                $b sleep 30
+            fi
             hold_clients > /tmp/relayout-$step.txt
             echo "HIBR_RELAYOUT step=$step size=$size"
             $b cat /tmp/relayout-$step.txt
