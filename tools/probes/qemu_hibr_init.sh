@@ -31,12 +31,14 @@ $b ifconfig lo 127.0.0.1 up 2>/dev/null || true
 $b mkdir -p /tmp/guest-screenshots /tmp/host-screenshots
 $b mount -t 9p -o trans=virtio,version=9p2000.L blitshots /tmp/host-screenshots 2>/dev/null || true
 
-# Hibr is an ELF executable whose interpreter is the host glibc loader.  The
-# minimal Alpine fixture intentionally has no host /lib64 tree, so install
-# only the two required compatibility files before launching Hibr directly.
+# Hibr is an ELF executable whose interpreter is the host glibc loader, run
+# directly, so its loader, libc and the libraries it opens at run time
+# (libpng16 for a picture, Gitea #114) go where glibc looks by default; the
+# fixture's busybox tree has no /lib64 of its own.
 $b mkdir -p /lib64 /usr/lib/x86_64-linux-gnu
 $b cp /blit-stage/ld-linux-x86-64.so.2 /lib64/ld-linux-x86-64.so.2
 $b cp /blit-stage/libc.so.6 /usr/lib/x86_64-linux-gnu/libc.so.6
+$b cp -a /blit-stage/lib/. /usr/lib/x86_64-linux-gnu/
 
 export HIBR_MODPATH=/blit-stage/mods
 export HIBR_RC=/blit-stage/blit-console.hibr
@@ -77,10 +79,18 @@ case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_panes=1 "*) BLIT_HIBR_PANES_TEST=1 ;;
 esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
+    *" blit.hibr_font_sizes=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_FONT_SIZES_TEST=1 ;;
+esac
+case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_restart=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_RESTART_TEST=1 ;;
 esac
 BLIT_HIBR_PANE_WORKLOAD=/blit-stage/hibr_window_workload.hibr
 pane_provider=
+# The #114 check needs a picture wallpaper; Hibr's own is characters.
+# DT_WALLIMG's default comes from the environment (wm/settings.hibr).
+if [ "${BLIT_HIBR_FONT_SIZES_TEST:-0}" = 1 ]; then
+    pane_provider='"DT_WALLIMG":"/blit-stage/themes/meadow.png",'
+fi
 # For Hibr (Gitea #166): every process, Hibr renames its own with brackets
 # ("hold: blit", "supervisor [blit]", "desktop [blit]"), and the supervision
 # settings each Hibr process was given.
@@ -495,6 +505,49 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
         echo HIBR_PANE_MATRIX_LOGS
         $b find /tmp -maxdepth 2 -type f -name '*.log' -print \
             -exec $b sh -c 'echo --- "$1"; cat "$1"' sh {} \; 2>/dev/null || true
+    fi
+    # Gitea #114: at odd cell heights (17, 19) every Hibr view once dropped
+    # its wallpaper and never sent it again. Step the cell height and
+    # require every view to hold a picture at each size.
+    if [ "${BLIT_HIBR_FONT_SIZES_TEST:-0}" = 1 ] && [ "$pane_matrix_pass" -eq 1 ]; then
+        pane_images() {
+            out=
+            for n in 1 2 3 4; do
+                sid=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' "/tmp/hibr-pane-$n.json")
+                img=$($b wget -qO- "http://127.0.0.1:19191/v1/terminal-sessions/$sid" 2>/dev/null |
+                    $b sed -n 's/.*"graphics_memory":{[^}]*"images":\([0-9][0-9]*\).*/\1/p')
+                out="$out ${img:-0}"
+            done
+            echo "$out"
+        }
+        all_held() {
+            for v in $1; do [ "$v" -ge 1 ] || return 1; done
+        }
+        font_sizes_pass=1
+        for size in 16 17 18 19 20; do
+            /blit-stage/http-put 19191 /v1/fonts "{\"size_px\":$size}" \
+                > /tmp/font-$size.json 2>&1 || true
+            cells=$($b sed -n 's/.*"cell_pixels":{\([^}]*\)}.*/\1/p' /tmp/font-$size.json)
+            # Hibr deletes and re-sends its pictures after a resize; under
+            # QEMU without KVM that takes a while. Settle, then wait for
+            # every view to hold one, up to 5 minutes.
+            $b sleep 30
+            waited=30
+            images=$(pane_images)
+            until all_held "$images" || [ "$waited" -ge 300 ]; do
+                $b sleep 10
+                waited=$((waited + 10))
+                images=$(pane_images)
+            done
+            echo "HIBR_FONT_SIZE size=$size cells={$cells} images_per_view=$images waited=${waited}s"
+            all_held "$images" || font_sizes_pass=0
+        done
+        if [ "$font_sizes_pass" -eq 1 ]; then
+            echo HIBR_FONT_SIZES_PASS
+            finish 0
+        fi
+        echo HIBR_FONT_SIZES_FAIL
+        finish 1
     fi
     if [ "${BLIT_HIBR_RESTART_TEST:-0}" = 1 ] && [ "$pane_matrix_pass" -eq 1 ]; then
         primary_session_id=$($b sed -n 's/.*"id":"\([0-9][0-9]*\)".*/\1/p' /tmp/hibr-pane-1.json)

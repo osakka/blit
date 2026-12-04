@@ -22,6 +22,11 @@ done
 for m in console pty term hold; do
 	mod load "$d/mods/$m.so" || exit 1
 done
+# Pictures (a picture wallpaper, DT_WALLIMG) need Hibr's img module, as
+# its desktop has; without it a wallpaper is drawn in characters.
+if [ -f "$d/mods/img.so" ]; then
+	mod load "$d/mods/img.so" || exit 1
+fi
 . "$d/desktop.hibr"
 
 dt_autohold "$session" 0 "$join" "$name" 0

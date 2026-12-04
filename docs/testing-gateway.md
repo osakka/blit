@@ -258,6 +258,15 @@ staging with the helper above:
   while the PTY/render loop stays serviced.
 - `blit.hibr_panes=1` starts one primary and three `desktop --join` clients
   across a Blit-owned `2x2` pane layout and requires four attached surfaces.
+- `blit.hibr_font_sizes=1` starts the four views with a picture wallpaper
+  (Hibr's `themes/meadow.png` through `DT_WALLIMG`; the probe workload
+  loads Hibr's `img` module), then sets the cell height to 16, 17, 18, 19
+  and 20 pixels through `PUT /v1/fonts` and requires every view to hold a
+  picture (`graphics_memory.images`) at each, within 5 minutes
+  (`HIBR_FONT_SIZES_PASS`). At 17 and 19 every view once dropped its
+  wallpaper and never sent it again (Gitea #114, Hibr #410, fixed in Hibr
+  0.99.444). Hibr opens libpng16 at run time, so the init installs every
+  staged library where glibc looks by default.
 - `blit.hibr_restart=1`, with `blit.hibr_panes=1`, kills Hibr's registered
   primary owner once the desktop is up, requires Hibr's supervisor to restore
   the primary session, then kills a join client and attaches a fresh join on
