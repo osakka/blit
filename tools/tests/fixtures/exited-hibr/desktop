@@ -1,0 +1,5 @@
+#!/bin/sh
+# A Hibr launcher that leaves at once, as one whose session goes on in a
+# hold does: Blit's own child is gone, the session is not (Gitea #218).
+printf 'launcher leaves\n'
+exit 0

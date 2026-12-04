@@ -17207,6 +17207,7 @@ static void service_attach_reasserts(BlitRuntime *runtime, uint64_t now)
         BlitSurface *surface;
         struct winsize size;
         int signalled = 0;
+        int signal_errno = 0;
         int hibr_matches;
         char discovery_detail[160];
 
@@ -17245,10 +17246,16 @@ static void service_attach_reasserts(BlitRuntime *runtime, uint64_t now)
            explicit signal is intentional: it makes the PTY resize/reassert
            contract deterministic for hosts whose kernel/PTY path does not
            deliver SIGWINCH from the master ioctl. */
-        if (!session->child_exited && kill(-session->process_id, SIGWINCH) == 0)
-            signalled = 1;
-        else if (!session->child_exited && kill(session->process_id, SIGWINCH) == 0)
-            signalled = 1;
+        /* A Hibr session's own process may have exited while the session
+           runs on (the hold keeps it): then there is no process to signal,
+           and that is not a failure to report (Gitea #218). */
+        if (!session->child_exited) {
+            if (kill(-session->process_id, SIGWINCH) == 0 ||
+                kill(session->process_id, SIGWINCH) == 0)
+                signalled = 1;
+            else
+                signal_errno = errno;
+        }
         hibr_matches = reassert_hibr_session_processes(session, &size);
         /* The attach PTY itself is the authoritative Hibr client boundary.
            Force one real geometry transition even when the detached hold
@@ -17261,14 +17268,14 @@ static void service_attach_reasserts(BlitRuntime *runtime, uint64_t now)
         if (hibr_matches > 0)
             ++session->attach_reassert_hibr_matches;
         snprintf(discovery_detail, sizeof(discovery_detail),
-             "session=%llu attempt=%d matches=%d groups=%d", session->id,
+             "session=%llu attempt=%d matches=%d groups=%d exited=%d", session->id,
                  session->attach_reassert_attempts + 1, hibr_matches,
-             session->attach_reassert_hibr_matches);
+             session->attach_reassert_hibr_matches, session->child_exited);
         diagnostic_log(runtime, "info", "hibr_resize_discovery",
                        discovery_detail);
-        if (!signalled)
+        if (!signalled && signal_errno != 0)
             fprintf(stderr, "blit: attach reassert signal for session %llu failed: %s\n",
-                    session->id, strerror(errno));
+                    session->id, strerror(signal_errno));
 
         ++session->attach_reassert_attempts;
         /* An explicitly external Hibr provider must complete the adapter
