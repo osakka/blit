@@ -79,6 +79,9 @@ case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_panes=1 "*) BLIT_HIBR_PANES_TEST=1 ;;
 esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
+    *" blit.hibr_relayout=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_RELAYOUT_TEST=1 ;;
+esac
+case " $($b cat /proc/cmdline 2>/dev/null || true) " in
     *" blit.hibr_font_sizes=1 "*) BLIT_HIBR_PANES_TEST=1; BLIT_HIBR_FONT_SIZES_TEST=1 ;;
 esac
 case " $($b cat /proc/cmdline 2>/dev/null || true) " in
@@ -509,6 +512,49 @@ if [ "${BLIT_HIBR_PANES_TEST:-0}" = 1 ]; then
     # Gitea #114: at odd cell heights (17, 19) every Hibr view once dropped
     # its wallpaper and never sent it again. Step the cell height and
     # require every view to hold a picture at each size.
+    # Gitea #147 (Hibr #409, fixed in 0.99.556): a font change grows or
+    # shrinks every view's grid; Hibr must keep the views' arrangement, so
+    # no two views overlap after the change, and 22 -> 16 -> 22 ends where
+    # it began. The rectangles are Hibr's own: hold clients.
+    if [ "${BLIT_HIBR_RELAYOUT_TEST:-0}" = 1 ] && [ "$pane_matrix_pass" -eq 1 ]; then
+        hold_clients() {
+            /blit-stage/hibr -c 'mod load /usr/lib/hibr/hold.so; hold clients blit' 2>&1 |
+                $b sort
+        }
+        relayout_pass=1
+        step=0
+        for size in 22 16 22; do
+            step=$((step + 1))
+            /blit-stage/http-put 19191 /v1/fonts "{\"size_px\":$size}" \
+                > /tmp/relayout-font-$step.json 2>&1 || true
+            $b sleep 60
+            hold_clients > /tmp/relayout-$step.txt
+            echo "HIBR_RELAYOUT step=$step size=$size"
+            $b cat /tmp/relayout-$step.txt
+            # Overlap: two clients' rectangles intersect, unless they are
+            # the same rectangle (a mirror).
+            overlaps=$($b awk 'NF >= 5 && $2 ~ /^-?[0-9]+$/ {
+                    n++; r[n]=$2; c[n]=$3; h[n]=$4; w[n]=$5; id[n]=$1 }
+                END { for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
+                    if (r[i]==r[j] && c[i]==c[j] && h[i]==h[j] && w[i]==w[j]) continue
+                    if (r[i] < r[j]+h[j] && r[j] < r[i]+h[i] &&
+                        c[i] < c[j]+w[j] && c[j] < c[i]+w[i])
+                        printf "%s/%s ", id[i], id[j] } }' /tmp/relayout-$step.txt)
+            echo "overlaps: ${overlaps:-none}"
+            [ -z "$overlaps" ] || relayout_pass=0
+            [ "$($b grep -c . /tmp/relayout-$step.txt)" -ge 4 ] || relayout_pass=0
+        done
+        if ! $b cmp -s /tmp/relayout-1.txt /tmp/relayout-3.txt; then
+            echo "HIBR_RELAYOUT_NOT_RESTORED"
+            relayout_pass=0
+        fi
+        if [ "$relayout_pass" -eq 1 ]; then
+            echo HIBR_RELAYOUT_PASS
+            finish 0
+        fi
+        echo HIBR_RELAYOUT_FAIL
+        finish 1
+    fi
     if [ "${BLIT_HIBR_FONT_SIZES_TEST:-0}" = 1 ] && [ "$pane_matrix_pass" -eq 1 ]; then
         pane_images() {
             out=

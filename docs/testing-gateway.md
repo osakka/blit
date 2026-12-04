@@ -258,6 +258,13 @@ staging with the helper above:
   while the PTY/render loop stays serviced.
 - `blit.hibr_panes=1` starts one primary and three `desktop --join` clients
   across a Blit-owned `2x2` pane layout and requires four attached surfaces.
+- `blit.hibr_relayout=1` sets the cell height to 22, 16 and 22 pixels and,
+  after each, reads the views' rectangles from Hibr (`hold clients blit`):
+  no two may overlap (a mirror, the same rectangle twice, aside), and the
+  last must equal the first (`HIBR_RELAYOUT_PASS`). A grown grid once lay
+  over the next view's first rows, a shrunk one left rows no view showed
+  (Gitea #147, Hibr #409, fixed in Hibr 0.99.556: views touching a changed
+  edge move with it).
 - `blit.hibr_font_sizes=1` starts the four views with a picture wallpaper
   (Hibr's `themes/meadow.png` through `DT_WALLIMG`; the probe workload
   loads Hibr's `img` module), then sets the cell height to 16, 17, 18, 19
