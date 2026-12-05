@@ -266,9 +266,11 @@ staging with the helper above:
   (Gitea #147, Hibr #409, fixed in Hibr 0.99.556: views touching a changed
   edge move with it). `blit.hibr_relayout=2` first moves one join directly
   below the primary and another to its right (`hold move`), so the bottom
-  edge's follow and a moved view carrying its neighbour are tested too. On
-  Hibr v0.99.570 it fails: after 22 -> 16 -> 22 the carried view goes back
-  across but not up (it ends at row 24, not 17); reported to Hibr (#409).
+  edge's follow and a moved view carrying its neighbour are tested too. It
+  failed on Hibr v0.99.570 (the carried view went back across but not up,
+  ending at row 24, not 17: Hibr moved views by each step's difference, so
+  the order of the resizes decided); Hibr 0.99.575 keeps the arrangement the
+  views were placed in, and both variants pass on it.
 - `blit.hibr_font_sizes=1` starts the four views with a picture wallpaper
   (Hibr's `themes/meadow.png` through `DT_WALLIMG`; the probe workload
   loads Hibr's `img` module), then sets the cell height to 16, 17, 18, 19
