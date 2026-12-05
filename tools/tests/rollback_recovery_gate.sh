@@ -741,7 +741,11 @@ grep -q "watching $version" "$work/helper.log" ||
     { cat "$work/helper.log" >&2; fail "healthy-watch: the upgrade to $version was not watched"; }
 grep -q "$version is up; the watch is over" "$work/helper.log" ||
     { cat "$work/helper.log" >&2; fail "healthy-watch: $version's READY was not taken"; }
-grep -q "put back" "$work/helper.log" && fail "healthy-watch: a healthy $version was put back"
+# Only a real put-back: a watch the direct-helper cases above left armed
+# ends with "nothing put back" when the version it waits for is not the
+# installed one, which is right.
+grep -q "did not say it was up within 90 s; put back" "$work/helper.log" &&
+    { cat "$work/helper.log" >&2; fail "healthy-watch: a healthy $version was put back"; }
 expect_state healthy-watch "$version" "$version"
 [ ! -e "$private/previous" ] || fail "healthy-watch: the replaced pair outlived the watch"
 debs=$(find "$private" -name '*.deb' | wc -l)
