@@ -33965,6 +33965,63 @@ static int start_update_helper(BlitRuntime *runtime, int index,
     return 1;
 }
 
+/* Gitea #205: while the root update helper watches an upgrade, it leaves
+   update-watch beside its socket, and a server that has started and
+   listens tells it so (READY <version>), again every two seconds until the
+   helper answers, for at most ten minutes. Without the marker nothing is
+   sent: no helper is asked anything it is not waiting for. */
+static void *update_ready_announcer(void *unused)
+{
+    const char *socket_path = getenv("BLIT_UPDATE_SOCKET") != NULL ?
+        getenv("BLIT_UPDATE_SOCKET") : "/run/blit/update.sock";
+    char line[96];
+    int attempt, length;
+    (void)unused;
+    length = snprintf(line, sizeof(line), "READY %s\n", blit_version);
+    for (attempt = 0; attempt < 300; ++attempt) {
+        struct sockaddr_un address;
+        struct timeval timeout = {3, 0};
+        char answer[16];
+        int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0) {
+            memset(&address, 0, sizeof(address));
+            address.sun_family = AF_UNIX;
+            snprintf(address.sun_path, sizeof(address.sun_path), "%s", socket_path);
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+            if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0 &&
+                send(fd, line, (size_t)length, MSG_NOSIGNAL) == length &&
+                recv(fd, answer, sizeof(answer), 0) > 0) {
+                close(fd);
+                return NULL;
+            }
+            close(fd);
+        }
+        sleep(2);
+    }
+    fprintf(stderr, "blit: the update helper never answered READY\n");
+    return NULL;
+}
+
+static void announce_update_ready(void)
+{
+    const char *socket_path = getenv("BLIT_UPDATE_SOCKET") != NULL ?
+        getenv("BLIT_UPDATE_SOCKET") : "/run/blit/update.sock";
+    char marker[sizeof(((struct sockaddr_un *)0)->sun_path) + 16];
+    const char *slash = strrchr(socket_path, '/');
+    pthread_t thread;
+    pthread_attr_t attributes;
+    if (slash == NULL) return;
+    snprintf(marker, sizeof(marker), "%.*s/update-watch",
+             (int)(slash - socket_path), socket_path);
+    if (access(marker, F_OK) != 0) return;
+    if (pthread_attr_init(&attributes) != 0) return;
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&thread, &attributes, update_ready_announcer, NULL) != 0)
+        fprintf(stderr, "blit: cannot tell the update helper this server is up\n");
+    pthread_attr_destroy(&attributes);
+}
+
 static int update_install_running(const BlitRuntime *runtime)
 {
     return runtime->update_helper_fd >= 0;
@@ -35569,6 +35626,7 @@ int main(int argc, char **argv)
     printf("blit gateway listening on %s TCP port %d (%d display(s))\n",
            bind_address, port, runtime.display_count);
     fflush(stdout);
+    announce_update_ready();
     runtime.console_input_since_us = monotonic_us();
 
     /* ADR 0245 phase 2c: the system sources, read once the settings are

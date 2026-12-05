@@ -1038,7 +1038,8 @@ downgrade and exits 0, and the helper does not check what was installed).
 | smoke-fails | N-1 running | `update-live.sh --rollback-to` N-1 installs an N that comes up without its display | "smoke failed", then N-1 again through the API with its own signature, the display back as at N-1, exit 3 (from 0.3.135, Gitea #206; before, exit 1 with N left installed) |
 | smoke-rollback | that broken N | `update-live.sh` with N-1 | verified, the display back as at N-1, "smoke passed" (from 0.3.135, Gitea #207; before, its smoke check failed the repaired box) |
 | smoke-update | N-1 | `update-live.sh` with N, then a setting saved through the API | verified, smoke passed |
-| server-dead | N running | `update-live.sh` installs an N whose server exits at start | it times out; `update-live.sh` with N-1 is refused (no API); the unit is left failed at its start limit; `dpkg --install` of the N-1 pair alone brings the display back (from 0.3.144 its postinst starts the failed unit, Gitea #208; before, `systemctl restart blit` was needed too), with N's setting in effect |
+| healthy-watch | N, upgraded from N-1 through the helper | (after smoke-update) | the helper kept N-1 and watched; N said READY, the watch ended, N-1's copy went, one pair kept (from 0.3.147, Gitea #205) |
+| server-dead | N-1, put back through the API | `update-live.sh` installs an N whose server exits at start | the unit fails at its start limit; with no root shell, the helper's window passes and it installs the kept N-1 pair, resets and restarts the unit: the display back with N's setting in effect, `update-live.sh` exit 5 (from 0.3.147, Gitea #205; before, a root shell's `dpkg --install` of an N-1 pair it had to bring) |
 
 ### Runbook
 
@@ -1050,7 +1051,9 @@ downgrade and exits 0, and the helper does not check what was installed).
   it to the box as it was before N. Exit 0: N installed and the smoke check
   passed; 1: the update failed (N may be installed: read the message); 2:
   refused before anything was sent; 3: rolled back, the box as it was; 4:
-  the rollback failed too, and the items below are next. It needs the
+  the rollback failed too, and the items below are next; 5: the new server
+never came up and the box answers again, its helper having put back the
+pair it replaced (from 0.3.147, Gitea #205). It needs the
   update token and, on a server with an API token, the API token
   (`BLIT_AUTH_TOKEN` or `BLIT_AUTH_TOKEN_FILE`): the upload and the smoke
   check's reads need it.
@@ -1073,7 +1076,14 @@ downgrade and exits 0, and the helper does not check what was installed).
   hibr-apt carries only the packages. Any copy of N-1's packages can be
   signed again with `tools/release/sign-release.sh <N-1 blit .deb>` (the
   same key, or a newer one N-1's hosts know).
-- **The API is down** (the new server does not start): from a root shell on
+- **The API is down** (the new server does not start): from 0.3.147 (Gitea
+  #205) the helper watches an upgrade it installed and, when the new server
+  has not said it is up within 180 s, installs the pair it replaced again
+  and restarts the unit; `update-live.sh` waits for that and ends 5. It has
+  that pair only when it installed it itself (the first upgrade from a
+  helper before 0.3.147, or one after an apt upgrade, has none), and it
+  tries once. Otherwise, or when that fails too (its log says, `journalctl
+  -u blit-update-helper`): from a root shell on
   the host, `dpkg --install blit-compositor_<N-1>-1_amd64.deb
   blit_<N-1>-1_amd64.deb`, always both and the compositor first (from
   0.3.132 `blit` Breaks every newer compositor, so it cannot be unpacked
@@ -1095,12 +1105,13 @@ downgrade and exits 0, and the helper does not check what was installed).
 
 ### Gaps (not built here)
 
-- **No automatic rollback.** When the new server does not come up, the
-  only recovery is a root shell on the host. It also needs N-1's packages,
-  which the host does not keep: staged packages are deleted after every
-  answer (ADR 0232), and nothing else keeps a copy. #112 proposes that the
-  helper keep the previous pair and reinstall it when the update fails its
-  post-install check. That needs the owner's agreement.
+- **No automatic rollback** -- fixed in 0.3.147 (Gitea #205, agreed by
+  the owner 2026-12-05). The helper keeps the pair it installed and, while
+  it watches an upgrade, the pair that upgrade replaced; a new server that
+  has not said READY within 180 s gets the replaced pair put back, once,
+  through the helper's own checks. Left: it catches a server that never
+  listens, not one that listens and then hangs; and the first upgrade from
+  a helper that kept nothing cannot be put back.
 - **`update-live.sh` did not roll back** -- fixed in 0.3.135 (Gitea
   #206): `--rollback-to <N-1 blit .deb>` reinstalls N-1 when the smoke
   check fails (the runbook above). It is an option, not the default: the
@@ -1121,7 +1132,8 @@ downgrade and exits 0, and the helper does not check what was installed).
 - **No written recovery runbook** existed before this document; the one
   above is what the gate rehearses.
 - **Not rehearsed**: a power cut during the install (the `interrupted`
-  case is its deterministic stand-in, `dpkg --unpack`), systemd's own
-  restart limits (the gate's stand-in restarts without limit), a real
-  display (the mock DRM device stands in), and Hibr (a stand-in program
-  takes the login screen's place).
+  case is its deterministic stand-in, `dpkg --unpack`), real systemd (the
+  gate's stand-in models its start limit since 0.3.144, and the helper's
+  put-back of 0.3.147 runs against that stand-in, not systemd itself), a
+  real display (the mock DRM device stands in), and Hibr (a stand-in
+  program takes the login screen's place).

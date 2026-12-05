@@ -422,6 +422,20 @@ fi
 exit 0
 EOF
 chmod 0755 "$stage/DEBIAN/postinst"
+# Gitea #205: the update helper keeps the installed pair, and the one an
+# upgrade replaced while it watches, in its private directory. A purge
+# takes them, and the watch, with it; a remove keeps them, as it keeps
+# the settings.
+cat > "$stage/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/blit-update-helper
+    rm -f /run/blit/update-watch
+fi
+exit 0
+EOF
+chmod 0755 "$stage/DEBIAN/postrm"
 blit_depends=$(package_depends "libc6, libdrm2, zlib1g, libfreetype6 (>= 2.12.1), libharfbuzz0b (>= 6.0.0), libxkbcommon0 (>= 1.5.0), xkb-data, libx11-data" \
 	"$stage/usr/lib/blit/bin/blit-server" "$stage/usr/lib/blit/bin/blit-update-helper" \
 	"$stage/usr/lib/blit/hibr/console-blit.so") || exit 1

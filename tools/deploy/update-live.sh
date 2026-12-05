@@ -26,12 +26,14 @@ set -eu
 # anything was sent; 1 the update failed (it may be installed: read the
 # message); 3 the smoke check failed and the previous pair is back and
 # passes it; 4 the smoke check failed and so did the rollback -- the box
-# needs the runbook (docs/security-review-2026-11.md).
+# needs the runbook (docs/security-review-2026-11.md); 5 the new server
+# never came up, and the box answers again: the host's helper put back the
+# pair it replaced (Gitea #205; read the message).
 
 usage() {
     echo "usage: $0 [--rollback-to PREVIOUS_BLIT_PACKAGE] HOST BLIT_PACKAGE (blit-compositor of its version and the release's .sig beside each)" >&2
     echo "set BLIT_UPDATE_TOKEN or BLIT_UPDATE_TOKEN_FILE; optionally set BLIT_AUTH_TOKEN or BLIT_AUTH_TOKEN_FILE," >&2
-    echo "BLIT_SMOKE_BASELINE ('<ready> <displays> <panes> <frames> <login-up>' from a failed run) and BLIT_SMOKE_SECONDS (60)" >&2
+    echo "BLIT_SMOKE_BASELINE ('<ready> <displays> <panes> <frames> <login-up>' from a failed run) and BLIT_SMOKE_SECONDS (60), BLIT_HELPER_ROLLBACK_SECONDS (240)" >&2
     exit 2
 }
 
@@ -65,6 +67,10 @@ fi
 [ "$update_token" != "" ] || { echo "update refused: update token is empty" >&2; exit 2; }
 
 smoke_seconds=${BLIT_SMOKE_SECONDS:-60}
+helper_rollback_seconds=${BLIT_HELPER_ROLLBACK_SECONDS:-240}
+case $helper_rollback_seconds in
+    ''|*[!0-9]*) echo "update refused: BLIT_HELPER_ROLLBACK_SECONDS must be a whole number of seconds" >&2; exit 2 ;;
+esac
 case "$smoke_seconds" in
     ''|*[!0-9]*|0) echo "update refused: BLIT_SMOKE_SECONDS must be a whole number of seconds" >&2; exit 2 ;;
 esac
@@ -300,7 +306,30 @@ install_pair() {
         i=$((i + 1))
     done
     echo "update failed: timed out waiting for Blit $i_version; inspect update status and diagnostics" >&2
+    install_timed_out=1
     return 1
+}
+install_timed_out=0
+
+# Gitea #205: a host whose helper kept the pair an upgrade replaced puts
+# it back when the new server does not say it is up within the helper's
+# window (180 s). Wait that long for the box to answer again, and say what
+# it runs. 5 when it answers, 1 when it does not.
+helper_rollback_wait() {
+    w=0
+    while [ "$w" -lt "$helper_rollback_seconds" ]; do
+        if back=$(curl_auth --max-time 8 --fail "$base_url/v1/version" |
+                sed -n 's/.*"server_version":"\([^"]*\)".*/\1/p') && [ -n "$back" ]; then
+            echo "update failed: Blit $version did not come up; the box answers again as Blit $back:" \
+                 "its update helper put back the pair it replaced (Gitea #205). Check the box (smoke state was '$baseline')." >&2
+            exit 5
+        fi
+        sleep 2
+        w=$((w + 2))
+    done
+    echo "the box did not answer within a further $helper_rollback_seconds s; its helper keeps a replaced pair only" \
+         "for an upgrade it installed itself, after the first release that has it (Gitea #205): the box needs the runbook" >&2
+    exit 1
 }
 
 # smoke_check VERSION (Gitea #27, #207): within $smoke_seconds the box is at
@@ -365,7 +394,10 @@ smoke_check() {
     return 1
 }
 
-install_pair "$package_version" "$version" "$parts" "$signature" "$tmpdir/body" || exit 1
+install_pair "$package_version" "$version" "$parts" "$signature" "$tmpdir/body" || {
+    [ "$install_timed_out" = 1 ] && helper_rollback_wait
+    exit 1
+}
 smoke_check "$version" && exit 0
 
 if [ -z "$rollback_package" ]; then

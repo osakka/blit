@@ -151,7 +151,9 @@ EOF
 mkdir -p /run/blit "$work/keys"
 sources=$("$root/tools/build-flags.sh" --sources helper)
 # shellcheck disable=SC2086
-cc -std=gnu11 -O1 -DUPDATE_KEYS_DIR="\"$work/keys\"" -o "$helper" \
+# Its watch (Gitea #205) is 90 s here, not 180: longer than update-live.sh's
+# own wait for the new version, as on a real box.
+cc -std=gnu11 -O1 -DUPDATE_KEYS_DIR="\"$work/keys\"" -DUPDATE_WATCH_SECONDS=90 -o "$helper" \
     "$root/src/blit_update_helper.c" $sources || fail "helper did not build"
 sign=$work/blit-sign
 # shellcheck disable=SC2086
@@ -449,13 +451,16 @@ cases=8
 #                     (Gitea #207: it held the repaired box to the broken one)
 #   smoke-update      update-live.sh with N; a setting saved through
 #                     the API at N                           -> verified, smoke passed
-#   server-dead       update-live.sh installs an N whose server exits at
-#                     start                                  -> it fails; update-live.sh
-#                     with N-1 is refused (no API to talk to); the unit
-#                     is left failed at its start limit; root's dpkg
-#                     --install of the N-1 pair alone brings the box back
-#                     as it was (its postinst starts the failed unit,
-#                     Gitea #208), and N-1 reads the setting N saved
+#   healthy-watch     after smoke-update: the upgraded N said READY, so the
+#                     helper's watch is over, N stays, and it keeps one
+#                     pair (Gitea #205)
+#   server-dead       update-live.sh puts N-1 back (a downgrade: never
+#                     watched), then installs an N whose server exits at
+#                     start -> its unit fails at its start limit; with no
+#                     root shell the helper, its window past, puts N-1
+#                     back (reset-failed, restart) and update-live.sh says
+#                     so, exit 5 (Gitea #205); N-1 reads the setting N
+#                     saved
 . "$root/tools/tests/gate_port.sh"
 GATE_DISPLAY_SOURCE=$root/tools/tests/gate_display.sh
 . "$root/tools/tests/gate_display.sh"
@@ -479,7 +484,8 @@ case "\$*" in
         fi
         echo "\$*" >>$work/systemctl.log
         case "\$*" in
-            *restart*) kill "\$(cat $work/server.pid 2>/dev/null)" 2>/dev/null || true ;;
+            *restart*) kill "\$(cat $work/server.pid 2>/dev/null)" 2>/dev/null || true
+                       : >$work/start-request ;;
             *) : >$work/start-request ;;
         esac ;;
 esac
@@ -722,27 +728,44 @@ done
 snapshot >"$work/operator"   # the settings document is the server's own from here
 echo "case smoke-update: update-live.sh with $version: $(grep 'smoke passed' "$work/live.log"); a pointer setting saved at $version"
 
-live_status=$(live "$work/dead/blit_${version}_amd64.deb")
-expect_live server-dead 1 'update failed: timed out'
-expect_state server-dead "$version" "$version"
-kept server-dead
-live_status=$(live "$blit_old")
-expect_live server-dead 2 'update refused: could not read'   # refused before sending (Gitea #211)
+# healthy-watch (Gitea #205): smoke-update upgraded N-1 to N through the
+# helper, which kept N-1 and watched; N said READY, so the watch is over.
+private=/var/lib/blit-update-helper
 i=0
-until [ -f "$work/failed" ]; do
+while [ -e "$private/watch" ] || [ -e /run/blit/update-watch ]; do
     i=$((i + 1))
-    [ "$i" -lt 150 ] || fail "server-dead: the dead server did not leave its unit failed at the start limit"
+    [ "$i" -lt 150 ] || { cat "$work/helper.log" >&2; fail "healthy-watch: the watch of a healthy $version never ended"; }
     sleep 0.2
 done
-systemctl restart blit.service 2>/dev/null &&
-    fail "server-dead: the stand-in restarted a unit failed at its start limit"
-: >"$work/systemctl.log"
-dpkg_install server-dead "$comp_old" "$blit_old"
+grep -q "watching $version" "$work/helper.log" ||
+    { cat "$work/helper.log" >&2; fail "healthy-watch: the upgrade to $version was not watched"; }
+grep -q "$version is up; the watch is over" "$work/helper.log" ||
+    { cat "$work/helper.log" >&2; fail "healthy-watch: $version's READY was not taken"; }
+grep -q "put back" "$work/helper.log" && fail "healthy-watch: a healthy $version was put back"
+expect_state healthy-watch "$version" "$version"
+[ ! -e "$private/previous" ] || fail "healthy-watch: the replaced pair outlived the watch"
+debs=$(find "$private" -name '*.deb' | wc -l)
+[ "$debs" -le 2 ] || fail "healthy-watch: the helper keeps $debs packages, not one pair"
+[ "$(cat "$private/kept/version")" = "$version" ] || fail "healthy-watch: the kept pair is not $version"
+echo "case healthy-watch: $version watched, said READY, kept; $debs packages kept"
+
+live_status=$(live "$blit_old")
+expect_live server-dead 0 'smoke passed'
 expect_state server-dead "$old" "$old"
+[ ! -e "$private/watch" ] || fail "server-dead: a downgrade to $old was watched"
+: >"$work/systemctl.log"
+: >"$work/helper.log"
+live_status=$(live "$work/dead/blit_${version}_amd64.deb")
+expect_live server-dead 5 'its update helper put back the pair it replaced'
+expect_state server-dead "$old" "$old"
+grep -q "$version did not say it was up within 90 s; put back $old" "$work/helper.log" ||
+    { cat "$work/helper.log" >&2; fail "server-dead: the helper did not put $old back"; }
+grep -q 'reset-failed blit.service' "$work/systemctl.log" 2>/dev/null ||
+    grep -q 'restart --no-block blit.service' "$work/systemctl.log" ||
+    fail "server-dead: the helper did not restart blit after putting $old back"
+[ ! -f "$work/failed" ] || fail "server-dead: the unit is still failed at its start limit"
+[ ! -e "$private/watch" ] || fail "server-dead: the watch outlived the rollback"
 apt_clean server-dead
-# Gitea #208: no restart by hand; the postinst started the failed unit.
-grep -q 'start blit.service' "$work/systemctl.log" ||
-    fail "server-dead: dpkg --install of $old did not start the failed unit"
 wait_api server-dead
 back server-dead
 api GET /v1/settings >"$work/settings.json" || fail "server-dead: GET /v1/settings at $old"
@@ -752,7 +775,7 @@ s = json.load(open(sys.argv[1]))
 assert (s.get("effective") or {}).get("pointer", {}).get("shape") == "hand", s.get("effective", {}).get("pointer")
 ' "$work/settings.json" || fail "server-dead: $old does not apply the pointer setting $version saved"
 kept server-dead
-echo "case server-dead: update-live.sh timed out, then was refused for $old (no API); the unit failed at its start limit; dpkg --install of the $old pair alone (its postinst started the unit, #208): the display back, the setting $version saved in effect"
+echo "case server-dead: update-live.sh put $old back, then installed a dead $version; with no root shell its helper put $old back after 90 s and restarted blit (exit 5, #205): the display back, the setting $version saved in effect"
 smoke_stop
-cases=$((cases + 4))
+cases=$((cases + 5))
 echo "ROLLBACK_RECOVERY_GATE_PASS version=$version previous=$old ($previous) cases=$cases smoke=passed operator_files_kept=1"

@@ -88,10 +88,27 @@ first, since
 .B blit
 breaks every newer compositor \(em stopped after 600 seconds;
 .IP 9. 4
-removes the staged files and its copies, whether it installed them or refused;
+removes the staged files and its copies, whether it installed them or refused,
+except the copies of the pair it installed, which it keeps (one pair);
 .IP 10. 4
 after an install, reloads systemd and restarts
 .BR blit.service .
+.PP
+When the install was an upgrade and the pair kept before it is the one
+that was installed (it is not when anything else, apt, installed blit in
+between), the helper keeps that pair too and watches the upgrade: the new
+server must say it is up,
+.BR READY ,
+within 180 seconds. If it does not, the helper installs the kept pair
+again, through every check above, once, then resets and restarts
+.BR blit.service ,
+and logs what it did. A downgrade or a reinstall is never watched, so a
+rollback is never undone and never loops. The first upgrade a host takes
+from a helper that keeps nothing cannot be put back; from the next one,
+it can. While it watches, the helper leaves
+.I /run/blit/update-watch
+for the starting server to find; a restarted helper (a reboot) watches
+again with a full window.
 .PP
 It replies
 .B OK
@@ -114,6 +131,18 @@ UPDATE \fIpath\fP \fIsha256\fP [\fIpath\fP \fIsha256\fP] [SIGNATURE \fIhex\fP]
 is the release signature, 128 lowercase hex digits, as the client sent it
 in
 .BR X-Blit-Signature .
+.PP
+.RS 4
+.EX
+READY IversionP
+.EE
+.RE
+.PP
+A started server's word that it listens, sent while
+.I /run/blit/update-watch
+exists, until the helper answers
+.BR OK .
+The watched version, when it is the installed one, ends the watch.
 .SH EXIT STATUS
 .TP
 .B 0
@@ -133,7 +162,16 @@ The socket.
 Uploaded packages, until the helper has answered.
 .TP
 .I /var/lib/blit-update-helper/
-The helper's copies of them, mode 0700, until it has answered.
+The helper's copies of them, mode 0700, until it has answered;
+.I kept/
+holds the installed pair,
+.I previous/
+the pair a watched upgrade replaced, and
+.I watch
+the version and deadline of the watch. A purge removes them.
+.TP
+.I /run/blit/update-watch
+Present while an upgrade is watched.
 .TP
 .I /usr/lib/blit/release-keys/
 The public halves of Blit's release keys, one

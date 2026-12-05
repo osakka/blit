@@ -6,7 +6,11 @@
   blit Breaks a newer blit-compositor, retired packages are replaced),
   0.3.133 (only a signed release is installed) and 0.3.135
   (`update-live.sh --rollback-to` reinstalls the previous signed pair):
-  the sections below. `blit-font-sources`, named under Consequences, is
+  the sections below. Amended in 0.3.147 (Gitea #205): the helper keeps
+  its checked copy of the pair it installed, and while it watches an
+  upgrade the pair that upgrade replaced, which it puts back when the new
+  server does not say it is up; staged uploads still go after every
+  answer. `blit-font-sources`, named under Consequences, is
   no longer built since 0.3.131 (ADR 0243).
 - Date: 2026-11-12
 - Scope: `PUT /v1/control/update`, the root update helper

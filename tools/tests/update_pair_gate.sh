@@ -175,8 +175,12 @@ ask() {
     s=${ASK_SIGNATURE:-$(signature "$work/gate.secret" $files)}
     [ "$s" = - ] || request="$request SIGNATURE $s"
     answer=$(ask_raw $request)
-    left=$(find "$staging" "$private" -type f 2>/dev/null)
+    # The helper's copies (update-*) go after every answer; the pair it
+    # installed is kept on purpose, in kept/ (Gitea #205), one pair at most.
+    left=$(find "$staging" -type f 2>/dev/null; find "$private" -maxdepth 1 -type f -name 'update-*' 2>/dev/null)
     [ -z "$left" ] || fail "staged files or copies left after '$answer': $left"
+    debs=$(find "$private" -name '*.deb' 2>/dev/null | wc -l)
+    [ "$debs" -le 4 ] || fail "the helper keeps $debs packages, more than two pairs"
     echo "$answer"
 }
 
