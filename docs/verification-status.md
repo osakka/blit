@@ -9,6 +9,32 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-05: 0.3.147 the update helper puts back an upgrade that never came up
+
+- **Rollback without a root shell (Gitea #205):** the update helper keeps
+  the pair it installed and, while it watches an upgrade, the pair that
+  upgrade replaced. The new server says `READY <version>` on the helper's
+  socket once it listens; if it has not within 180 s, the helper installs
+  the replaced pair again through every install check, once, and resets
+  and restarts blit.service. A downgrade or reinstall is never watched.
+  `update-live.sh` waits for the box after a timed-out install and ends 5.
+  A purge removes the kept pairs.
+- **What is not proved:** the put-back ran against the gate's systemd
+  stand-in (its start limit modelled), not real systemd. The mini PC's
+  0.3.146 helper kept nothing, so the 0.3.147 install itself had no
+  automatic way back; from the next upgrade on, it has.
+- **Gates:** `gates_all` 223/11, `gates_renderer` 96/1, `gates_renderer-gles`
+  72/0 at c8ba101b.
+- **Release environment (Debian 13):** update_pair_gate 16 cases,
+  rollback_recovery_gate 13 cases: server-dead now recovers with no root
+  dpkg (the helper put N-1 back after its 90 s gate window, exit 5, N's
+  setting in effect); new healthy-watch: a healthy upgrade said READY, was
+  not put back, one pair kept. A helper with the put-back disabled fails
+  the gate (server-dead ended 1, not 5). Signed.
+- **Live, the mini PC:** deployed with --rollback-to 0.3.146; verified (2
+  displays, the login screen up, frames 12 -> 126).
+- **Published** to hibr-apt (a323d6f) under HOLD/done with hibr and my-vpn-28.
+
 ## 2026-12-04: 0.3.146 the attach reassert reports only real failures
 
 - **Attach reassert (Gitea #218):** when a Hibr session's own process had
