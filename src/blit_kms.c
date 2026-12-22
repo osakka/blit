@@ -1308,8 +1308,10 @@ static void draw_graphic(KmsOutput *output, const BlitGraphicsDraw *draw,
     /* Emulator frames normally arrive at their presentation size.  Keep the
        native-size path free of the scaler's two integer divisions and
        per-pixel source-coordinate calculation.  Clipping is still applied so
-       a canvas may safely extend beyond a pane or output. */
-    if (width == draw->src_w && height == draw->src_h) {
+       a canvas may safely extend beyond a pane or output. Opaque pictures
+       only: what blends is drawn below, in one place. */
+    if (width == draw->src_w && height == draw->src_h &&
+        (image->format == 24 || image->opaque)) {
         int destination_x = origin_x + draw->x;
         int destination_y = origin_y + draw->y;
         int first_x = destination_x > clip_x0 ? destination_x : clip_x0;
@@ -1346,24 +1348,8 @@ static void draw_graphic(KmsOutput *output, const BlitGraphicsDraw *draw,
                 continue;
             }
             for (x = first_x; x < last_x; ++x) {
-                unsigned int alpha = image->format == 32 ? source[3] : 255U;
-                if (alpha == 255U) {
-                    *destination = ((uint32_t)source[0] << 16) |
-                        ((uint32_t)source[1] << 8) | source[2];
-                } else if (alpha != 0U) {
-                    uint32_t old = *destination;
-                    unsigned int inverse = 255U - alpha;
-                    unsigned int red = (old >> 16) & 0xffU;
-                    unsigned int green = (old >> 8) & 0xffU;
-                    unsigned int blue = old & 0xffU;
-                    *destination = (((unsigned int)source[0] * alpha +
-                                     red * inverse) / 255U << 16) |
-                        (((unsigned int)source[1] * alpha + green * inverse) /
-                         255U << 8) |
-                        (((unsigned int)source[2] * alpha + blue * inverse) /
-                         255U);
-                }
-                ++destination;
+                *destination++ = ((uint32_t)source[0] << 16) |
+                    ((uint32_t)source[1] << 8) | source[2];
                 source += bytes_per_pixel;
             }
         }
@@ -1461,38 +1447,56 @@ static void draw_graphic(KmsOutput *output, const BlitGraphicsDraw *draw,
     if (last_x > output->mode.hdisplay) last_x = output->mode.hdisplay;
     if (last_y > output->mode.vdisplay) last_y = output->mode.vdisplay;
     if (first_x >= last_x || first_y >= last_y) return;
+    /* The source column of destination column d is floor(d * src_w / width),
+       stepped with its remainder: one division a row, not one a pixel. */
+    int whole = draw->src_w / width;
+    int part = draw->src_w % width;
     for (destination_y = first_y - top; destination_y < last_y - top; ++destination_y) {
-        int py = origin_y + draw->y + destination_y;
         int source_y = draw->src_y + destination_y * draw->src_h / height;
-        int destination_x;
-        for (destination_x = first_x - left; destination_x < last_x - left; ++destination_x) {
-            int px = origin_x + draw->x + destination_x;
-            int source_x = draw->src_x + destination_x * draw->src_w / width;
-            const unsigned char *source;
-            uint32_t *destination;
-            unsigned int alpha;
-            source = image->pixels +
-                ((size_t)source_y * (size_t)image->width + (size_t)source_x) *
-                (size_t)bytes_per_pixel;
-            destination = (uint32_t *)((unsigned char *)output->back.map +
-                (size_t)py * output->back.pitch) + px;
-            alpha = image->format == 32 ? source[3] : 255U;
-            if (alpha == 255U) {
-                *destination = ((uint32_t)source[0] << 16) |
-                    ((uint32_t)source[1] << 8) | source[2];
-            } else if (alpha != 0U) {
-                uint32_t old = *destination;
-                unsigned int inverse = 255U - alpha;
-                unsigned int red = (old >> 16) & 0xffU;
-                unsigned int green = (old >> 8) & 0xffU;
-                unsigned int blue = old & 0xffU;
-                *destination = (((unsigned int)source[0] * alpha +
-                                 red * inverse) / 255U << 16) |
-                    (((unsigned int)source[1] * alpha + green * inverse) /
-                     255U << 8) |
-                    (((unsigned int)source[2] * alpha + blue * inverse) /
-                     255U);
-            }
+        int start = (first_x - left) * draw->src_w;
+        int remainder = start % width;
+        const unsigned char *source = image->pixels +
+            ((size_t)source_y * (size_t)image->width +
+             (size_t)(draw->src_x + start / width)) * (size_t)bytes_per_pixel;
+        uint32_t *destination = (uint32_t *)((unsigned char *)output->back.map +
+            (size_t)(top + destination_y) * output->back.pitch) + first_x;
+        uint32_t *end = destination + (last_x - first_x);
+        while (destination < end) {
+            /* One source pixel, over every destination pixel it covers. */
+            unsigned int alpha = image->format == 32 ? source[3] : 255U;
+            uint32_t colour = ((uint32_t)source[0] << 16) |
+                ((uint32_t)source[1] << 8) | source[2];
+            uint32_t red_blue = (colour & 0xff00ffU) * alpha;
+            uint32_t green = ((colour >> 8) & 0xffU) * alpha;
+            uint32_t inverse = 255U - alpha;
+            uint32_t under = 0, over = 0;
+            int known = 0;
+            int step;
+            do {
+                if (alpha == 255U) {
+                    *destination = colour;
+                } else if (alpha != 0U) {
+                    /* Often the same as the pixel before it. v / 255 is
+                       (v + 1 + (v >> 8)) >> 8 for every v up to 255 * 255,
+                       red and blue side by side in one word. */
+                    if (!known || *destination != under) {
+                        uint32_t rb, g;
+                        under = *destination;
+                        rb = (under & 0xff00ffU) * inverse + red_blue;
+                        g = ((under >> 8) & 0xffU) * inverse + green;
+                        rb = (rb + 0x10001U + ((rb >> 8) & 0xff00ffU)) >> 8;
+                        g = (g + 1U + (g >> 8)) >> 8;
+                        over = (rb & 0xff00ffU) | (g << 8);
+                        known = 1;
+                    }
+                    *destination = over;
+                }
+                ++destination;
+                step = whole;
+                remainder += part;
+                if (remainder >= width) { remainder -= width; ++step; }
+            } while (step == 0 && destination < end);
+            source += (size_t)step * (size_t)bytes_per_pixel;
         }
     }
     }
