@@ -491,6 +491,7 @@ suite_font() {
     run_gate emoji_layout_api_gate.rb ruby tools/tests/emoji_layout_api_gate.rb
     run_gate emoji_pty_api_gate.rb ruby tools/tests/emoji_pty_api_gate.rb
     run_gate emoji_transition_gate.rb ruby tools/tests/emoji_transition_gate.rb
+    run_gate wide_background_gate.rb ruby tools/tests/wide_background_gate.rb
     run_gate harfbuzz_identity_gate.rb ruby tools/tests/harfbuzz_identity_gate.rb
     run_gate emoji_cluster_raster_gate.rb ruby tools/tests/emoji_cluster_raster_gate.rb
     run_gate font_cache_workload.rb ruby tools/probes/font_cache_workload.rb --check

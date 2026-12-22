@@ -1392,6 +1392,25 @@ static int text_layout_from_json(const char *json, int *emoji_layout)
     return 1;
 }
 
+/* A wide character's second cell looks as its first does: colours, link and
+   attributes, so its background is one piece, inverse too. */
+static BlitCell wide_tail_of(const BlitCell *owner)
+{
+    BlitCell tail = *owner;
+    tail.codepoint = 0;
+    tail.combining_count = 0;
+    tail.attributes = (owner->attributes & ~(uint32_t)BLIT_ATTR_WIDE) | BLIT_ATTR_CONTINUATION;
+    return tail;
+}
+
+/* The one way a second cell is made: beside a wide character just written at
+   X, whose cell is complete. */
+static void surface_wide_tail(BlitSurface *surface, int x, int y)
+{
+    terminal_clear_wide_overlap(surface, x + 1, y);
+    surface->rows[y].cells[x + 1] = wide_tail_of(&surface->rows[y].cells[x]);
+}
+
 static int apply_cell_update(BlitSurface *surface, const char *json,
                              const char **rejected)
 {
@@ -1567,21 +1586,8 @@ static int apply_cell_update(BlitSurface *surface, const char *json,
                     if (underline_color_set)
                         surface->rows[y].cells[target_x].underline_color = underline_color + 1;
                 }
-                if (width == 2) {
-                    terminal_clear_wide_overlap(surface, target_x + 1, y);
-                    terminal_clear_cell(surface, target_x + 1, y);
-                    surface->rows[y].cells[target_x + 1].attributes =
-                        BLIT_ATTR_CONTINUATION;
-                    if (style_seen) {
-                        if (foreground_set)
-                            surface->rows[y].cells[target_x + 1].foreground = foreground + 1;
-                        if (background_set)
-                            surface->rows[y].cells[target_x + 1].background = background + 1;
-                        if (underline_color_set)
-                            surface->rows[y].cells[target_x + 1].underline_color =
-                                underline_color + 1;
-                    }
-                }
+                if (width == 2)
+                    surface_wide_tail(surface, target_x, y);
                 mark_surface_damage_width(surface, target_x, y, width);
                 target_x += width;
             }

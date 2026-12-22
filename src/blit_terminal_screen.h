@@ -170,14 +170,9 @@ static int terminal_cell_matches(const BlitSession *session,
         surface->rows[y].cells[x].combining_count != 0)
         return 0;
     if (cell_width == 2) {
+        BlitCell tail = wide_tail_of(&surface->rows[y].cells[x]);
         if (x + 1 >= surface->width ||
-            surface->rows[y].cells[x + 1].codepoint != 0 ||
-            surface->rows[y].cells[x + 1].combining_count != 0 ||
-            surface->rows[y].cells[x + 1].foreground != 0 ||
-            surface->rows[y].cells[x + 1].background != 0 ||
-            surface->rows[y].cells[x + 1].underline_color != 0 ||
-            surface->rows[y].cells[x + 1].attributes != BLIT_ATTR_CONTINUATION ||
-            surface->rows[y].cells[x + 1].link != session->terminal_link)
+            memcmp(&surface->rows[y].cells[x + 1], &tail, sizeof(tail)) != 0)
             return 0;
     } else if (x + 1 < surface->width &&
                (surface->rows[y].cells[x].attributes & BLIT_ATTR_WIDE ||

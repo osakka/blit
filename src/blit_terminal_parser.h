@@ -1972,14 +1972,8 @@ static void terminal_put_codepoint(BlitSession *session, BlitSurface *surface,
         session->terminal_attributes | (cell_width == 2 ? BLIT_ATTR_WIDE : 0);
     surface->rows[surface->cursor_y].cells[surface->cursor_x].link =
         session->terminal_link;
-    if (cell_width == 2) {
-        terminal_clear_cell(surface, surface->cursor_x + 1,
-                            surface->cursor_y);
-        surface->rows[surface->cursor_y].cells[surface->cursor_x + 1].attributes =
-            BLIT_ATTR_CONTINUATION;
-        surface->rows[surface->cursor_y].cells[surface->cursor_x + 1].link =
-            session->terminal_link;
-    }
+    if (cell_width == 2)
+        surface_wide_tail(surface, surface->cursor_x, surface->cursor_y);
     mark_surface_damage_width(surface, glyph_x, surface->cursor_y,
                               cell_width);
 advance_cursor:
@@ -2047,8 +2041,7 @@ static int terminal_extend_emoji(BlitSession *session, BlitSurface *surface,
             } else terminal_clear_wide_overlap(surface, x + 1, y);
             terminal_clear_cell(surface, x + 1, y);
             surface->rows[y].cells[x].attributes |= BLIT_ATTR_WIDE;
-            surface->rows[y].cells[x + 1].attributes = BLIT_ATTR_CONTINUATION;
-            surface->rows[y].cells[x + 1].link = surface->rows[y].cells[x].link;
+            surface_wide_tail(surface, x, y);
             if (session->terminal_insert_mode) terminal_normalize_wide_row(surface, y);
             surface->cursor_x = x + 2 > right ? right : x + 2;
             session->terminal_wrap_pending = x + 2 > right && session->terminal_autowrap;
