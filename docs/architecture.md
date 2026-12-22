@@ -42,7 +42,7 @@ Beside the main loop:
 
 | Part | Where | What it owns |
 | --- | --- | --- |
-| API gateway | `src/blit_server.c` | HTTP and WebSocket parsing, bearer tokens, the OpenAPI routes, errors as `application/problem+json`, the event stream with replay and back-pressure |
+| API gateway | `src/blit_server.c`, `src/blit_routes.h` | HTTP and WebSocket parsing, bearer tokens, the one table of routes and their handlers (`blit_routes[]`, held equal to the OpenAPI document by `api_schema_gate`), errors as `application/problem+json`, the event stream with replay and back-pressure |
 | Settings | `src/blit_server.c` | one revisioned document (`/v1/settings`), applied at start and on every change, written to `/var/lib/blit/settings.json` |
 | Sessions | `src/blit_server.c` | PTYs, child processes started with `execve` (no shell in between), their user, environment and lifecycle |
 | Terminal emulator | `src/blit_server.c`, `src/blit_graphics.h` | the byte parser, cells and attributes, scrollback, alternate screen, Kitty and Sixel images; see the [terminal reference](terminal.md) |

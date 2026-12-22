@@ -1343,7 +1343,10 @@ paths:
       operationId: captureDisplayScreenshot
       summary: Capture the current framebuffer for one display
       parameters:
-        - $ref: '#/components/parameters/DisplayId'
+        - name: display_id
+          in: path
+          required: true
+          schema: {$ref: '#/components/schemas/ResourceId'}
         - in: query
           name: cached
           required: false

@@ -38,6 +38,26 @@ parsed_types = File.read(File.join(__dir__,'../../src/blit_server.c'))
 raise 'the stream dispatcher parses no typed message: this check is stale' if parsed_types.empty?
 missing_types = parsed_types - stream_types
 raise "stream messages without a schema in x-blit-stream: #{missing_types.join(', ')}" unless missing_types.empty?
+# The server's one route table and this document are the same list (#227), and
+# a route takes a query string exactly where the document gives it one.
+table = File.read(File.join(__dir__,'../../src/blit_routes.h'))[/static const BlitRoute blit_routes\[\] = \{\n(.*?)^\};/m, 1]
+raise 'blit_routes[] not found: this check is stale' unless table
+served = table.scan(/^\s*\{"([A-Z*]+)", "([^"]+)", (\w+),/).reject { |method, _, _| method == '*' }
+documented = paths.flat_map do |path, item|
+  %w[get put post patch delete].select { |method| item[method] }.map do |method|
+    operation = item[method]
+    parameters = (item['parameters'] || []) + (operation['parameters'] || [])
+    parameters = parameters.map do |x|
+      next x unless x['$ref']
+      schema.dig(*x['$ref'].split('/').drop(1)) or raise "#{method} #{path}: #{x['$ref']} is not defined"
+    end
+    [method.upcase, path, parameters.any? { |x| x['in'] == 'query' } ? 'ROUTE_QUERY' : '0']
+  end
+end
+raise "a route twice in blit_routes[]: #{served.map { |r| r[0, 2] }.tally.select { |_, n| n > 1 }.keys}" unless
+  served.map { |r| r[0, 2] }.uniq.size == served.size
+raise "routes served and not documented as such: #{(served - documented).inspect}" unless (served - documented).empty?
+raise "routes documented and not served as such: #{(documented - served).inspect}" unless (documented - served).empty?
 font_configuration = schema.dig('components','schemas','FontConfiguration')
 raise 'font size controls must be exclusive' unless
   font_configuration.dig('not','required') == %w[scale size_px]

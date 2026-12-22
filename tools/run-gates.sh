@@ -413,6 +413,7 @@ trap 'cleanup; exit 143' HUP TERM
 suite_schema() {
     run_gate package_entrypoint_policy_gate.rb ruby tools/tests/package_entrypoint_policy_gate.rb
     run_gate api_schema_gate.rb ruby tools/tests/api_schema_gate.rb
+    run_gate route_table_gate.rb ruby tools/tests/route_table_gate.rb
     run_gate run_gates_gate.rb ruby tools/tests/run_gates_gate.rb
     run_gate gate_env_gate.rb ruby tools/tests/gate_env_gate.rb
     run_gate documentation_gate.rb ruby tools/tests/documentation_gate.rb
