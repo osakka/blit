@@ -1543,6 +1543,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         if (last_column > view->columns) last_column = view->columns;
     }
     if (last_row <= first_row || last_column <= first_column) return;
+    row_words.row = -1;     /* the last frame's, or another view's */
     /* ADR 0241: a word's slices change together. */
     kms_words_widen(font, view, &row_words, &first_column, &last_column, first_row, last_row);
     ink = blit_ink_region(font, first_column, first_row, last_column, last_row,

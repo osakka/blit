@@ -775,6 +775,7 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
     static KmsRowWords row_words;
     (void)output;
     if (view->columns < 1 || view->rows < 1) return;
+    row_words.row = -1;     /* the last frame's, or another view's */
     if (partial) {
         BlitInkRegion ink;
         first_row = dy0 < 0 ? 0 : dy0;
