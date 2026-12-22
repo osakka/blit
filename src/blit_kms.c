@@ -2216,17 +2216,6 @@ static void include_pointer_damage(const KmsOutput *output,
                         last_column - first_column, last_row - first_row);
 }
 
-static void clear_pointer_rect(KmsOutput *output, float x, float y,
-                               int visible)
-{
-    int local_x;
-    int local_y;
-    if (!pointer_intersects_output(output, x, y, visible)) return;
-    local_x = (int)x - output->info.x;
-    local_y = (int)y - output->info.y;
-    fill_rect(output, local_x, local_y, 12, 18, 0);
-}
-
 static int view_has_content(const BlitKmsSurfaceView *view)
 {
     int y;

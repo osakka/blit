@@ -731,6 +731,7 @@ suite_packaging() {
 
 suite_timing() {
     run_serial_gate performance_baseline_gate.rb ruby tools/tests/performance_baseline_gate.rb
+    run_serial_gate performance_floor_gate.rb ruby tools/tests/performance_floor_gate.rb
     run_serial_gate pointer_cadence_observation_gate.rb ruby tools/tests/pointer_cadence_observation_gate.rb
     run_serial_gate frame_rate_gate.rb ruby tools/tests/frame_rate_gate.rb
     run_serial_gate terminal_soak_gate.rb sh "$ROOT"/tools/tests/gate_with_server.sh \

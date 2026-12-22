@@ -159,11 +159,6 @@ extern char **environ;
    as many short writes.  Hold presentation briefly after the latest read so
    the renderer never exposes the clear/redraw interval between those writes. */
 #define BLIT_TERMINAL_FRAME_QUIET_US 8000ULL
-/* A Hibr desktop with joins is one logical scene delivered through multiple
-   PTYs.  Give the other viewport one display interval to contribute its
-   damage, then present whatever arrived.  This is deliberately bounded: a
-   missing or quiet join must never stall the primary surface indefinitely. */
-#define BLIT_HIBR_FRAME_BARRIER_FALLBACK_US 16000ULL
 /* ADR 0082, revised: a view that let a barrier time out is not waited for
    again until it draws again, or until its monitor's views have all been
    quiet this long -- longer than a pause between keystrokes, so typing in
@@ -199,7 +194,6 @@ extern char **environ;
 #define BLIT_NATIVE_QUERY_INTERVAL_US 1000000ULL
 #define BLIT_NATIVE_QUERY_DEADLINE_US 2000000ULL
 #define BLIT_NATIVE_OBSERVATION_TTL_US 3000000ULL
-#define BLIT_EVDEV_MOUSE_ACTIVITY_US 500000ULL
 #define BLIT_DEFAULT_LOGIN_COMMAND "/usr/bin/hibr"
 #define BLIT_DEFAULT_LOGIN_SCRIPT "/usr/share/blit/hibr/blit-login.hibr"
 #define BLIT_DEFAULT_LOGIN_SESSION_COMMAND "/usr/bin/hibr /usr/share/blit/hibr/blit-login-session.hibr"
@@ -2353,10 +2347,8 @@ static void update_pointer_position_by(BlitRuntime *runtime, const char *device_
 static void broadcast_evdev_pointer(BlitRuntime *runtime, const char *kind,
                                     int button, int pressed, int delta,
                                     const char *device_id);
-static int run_capture_command(const char *command, const char *argument,
-                               char *output, size_t capacity);
-static int probe_hibr_version(const char *command, char *version,
-                              size_t capacity);
+static int run_capture_command(const char *const argv[], char *output,
+                               size_t capacity);
 static int session_surface_is_owner_authored(const BlitSession *session);
 static int send_evdev_key(BlitRuntime *runtime, unsigned short code, int value);
 static void evdev_sync_modifiers(BlitRuntime *runtime);
@@ -3345,14 +3337,6 @@ static int queue_http_bytes_extra(BlitHttpClient *client, int status,
     client->response_body_length = length;
     client->response_body_offset = 0;
     return 1;
-}
-
-static int queue_http_bytes(BlitHttpClient *client, int status,
-                            const char *reason, const char *content_type,
-                            unsigned char *body, size_t length)
-{
-    return queue_http_bytes_extra(client, status, reason, content_type, "",
-                                  body, length);
 }
 
 /* ADR-pending (#29): a framebuffer capture is only evidence about the
@@ -5337,12 +5321,6 @@ static void topology_json(const BlitRuntime *runtime, char *body, size_t capacit
             surface_id != NULL ? "\"" : "");
     }
     snprintf(body + used, capacity - used, "]}");
-}
-
-static void empty_inventory_json(char *body, size_t capacity,
-                                 const char *key)
-{
-    snprintf(body, capacity, "{\"revision\":1,\"%s\":[]}", key);
 }
 
 static int read_text_file(const char *path, char *value, size_t capacity)
@@ -9078,14 +9056,6 @@ static const char *input_device_rejected_property(const char *configuration)
                                   BLIT_INPUT_PROPERTY_COUNT);
 }
 
-/* Issue #66. The modifier remap, parsed into a scratch device the way the
-   keymap is: nothing is applied until the whole map has been accepted, so a
-   refusal in the middle leaves the device as it was. */
-static const char *input_modifiers_rejected_property(const char *modifiers)
-{
-    return NULL;
-}
-
 /* Parse the button map, and refuse one that sends two codes to one button.
  *
  * That refusal is the whole reason this is not a two-line parse. The aggregate
@@ -9837,14 +9807,6 @@ static void terminal_normalize_wide_row(BlitSurface *surface, int y)
     }
 }
 
-static void terminal_clear_line(BlitSurface *surface, int y, int start)
-{
-    int x;
-
-    for (x = start; x < surface->width; ++x)
-        terminal_clear_cell(surface, x, y);
-}
-
 /* The columns a horizontal operation may touch on this surface.
  *
  * Every operation that used to write 0 or surface->width - 1 asks here
@@ -9962,15 +9924,6 @@ static void terminal_erase_span(BlitSession *session, BlitSurface *surface,
             continue;
         terminal_erase_cell(session, surface, x, y);
     }
-}
-
-static void terminal_erase_line(BlitSession *session, BlitSurface *surface,
-                                int y, int start)
-{
-    int x;
-
-    for (x = start; x < surface->width; ++x)
-        terminal_erase_cell(session, surface, x, y);
 }
 
 static void scrollback_line_release(BlitScrollbackLine *line)
@@ -29069,14 +29022,6 @@ static void evdev_touchpad_setup(BlitRuntime *runtime, int slot, int fd,
             ay.maximum, ay.resolution, t->slot_count);
 }
 
-static int input_path_seen(char paths[][128], int count, const char *path)
-{
-    int i;
-    for (i = 0; i < count; ++i)
-        if (strcmp(paths[i], path) == 0) return 1;
-    return 0;
-}
-
 static int evdev_path_open(const int *fds, char paths[][128], int count,
                            const char *path)
 {
@@ -29872,13 +29817,8 @@ static unsigned long long graphics_scene_signature(const BlitRuntime *runtime,
     return signature;
 }
 
-#define BLIT_WIDE_ATLAS_PIXELS 2048
-#define BLIT_WIDE_ATLAS_CODEPOINTS 0x10000
-
 /* Kitty z bands: below -2^30 is under cell backgrounds, [-2^30, 0) is over
    backgrounds but under text, and 0 or more is over text. */
-#define BLIT_GRAPHICS_Z_UNDER_BACKGROUND (-1073741824)
-
 enum {
     BLIT_GRAPHICS_LAYER_OVER_TEXT = 0,
     BLIT_GRAPHICS_LAYER_UNDER_BACKGROUND = 1,
@@ -32066,24 +32006,6 @@ static int input_device_modifier_role(const BlitInputDevice *device,
     return BLIT_MODIFIER_UNMAPPED;
 }
 
-/* Whether any code this device has remapped to `role` is currently held.
- *
- * The remap does not rewrite the code, which was the first and wrong design:
- * rewriting CapsLock to KEY_LEFTCTRL would have made a real Ctrl and a
- * remapped CapsLock share one held bit, so releasing either would have
- * reported Ctrl released while the other was still physically down. The held
- * set stays keyed by the physical code and the roles are resolved here. */
-static int evdev_role_is_held(const BlitInputDevice *device, int role)
-{
-    int i;
-
-    for (i = 0; i < device->modifier_count; ++i)
-        if ((int)device->modifier_roles[i] == role &&
-            evdev_key_is_held(device, device->modifier_codes[i]))
-            return 1;
-    return 0;
-}
-
 #include "blit_keyboard_xkb.h"
 #include "ime.h"   /* hibr-ime's input methods, from the pinned tag (packaging/IME_VERSION; ADR 0233) */
 
@@ -32194,18 +32116,6 @@ static const char evdev_us_unshifted[BLIT_KEY_TABLE_LAST -
     '\0',                                   /* KEY_LEFTSHIFT */
     '\\',
     'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/'
-};
-
-static const char evdev_us_shifted[BLIT_KEY_TABLE_LAST -
-                                   BLIT_KEY_TABLE_FIRST + 1] = {
-    '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+',
-    '\0', '\0',
-    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}',
-    '\0', '\0',
-    'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~',
-    '\0',
-    '|',
-    'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?'
 };
 
 
@@ -33729,8 +33639,10 @@ static int read_secret_file(const char *path, char *value, size_t capacity)
     return length > 0;
 }
 
-static int run_capture_command(const char *command, const char *argument,
-                               char *output, size_t capacity)
+/* Runs argv (NULL-ended, looked up in PATH) and takes its standard output;
+   its errors go to /dev/null. 0 unless it exits 0. */
+static int run_capture_command(const char *const argv[], char *output,
+                               size_t capacity)
 {
     int pipe_fds[2];
     pid_t child;
@@ -33753,7 +33665,7 @@ static int run_capture_command(const char *command, const char *argument,
         close(pipe_fds[0]);
         close(pipe_fds[1]);
         if (null_fd >= 0) close(null_fd);
-        execlp(command, command, argument, (char *)NULL);
+        execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
     close(pipe_fds[1]);
@@ -33781,7 +33693,8 @@ static int probe_hibr_identity(const char *command, char *version,
 
     if (command == NULL || command[0] == '\0' || version == NULL ||
         abi == NULL || capacity < 2 ||
-        !run_capture_command(command, "--version", output, sizeof(output)))
+        !run_capture_command((const char *const[]){command, "--version", NULL},
+                             output, sizeof(output)))
         return 0;
     start = strstr(output, "hibr ");
     if (start == NULL)
@@ -33804,83 +33717,6 @@ static int probe_hibr_identity(const char *command, char *version,
     return 1;
 }
 
-static int run_capture_command2(const char *command, const char *argument1,
-                                const char *argument2, char *output,
-                                size_t capacity)
-{
-    int pipe_fds[2];
-    pid_t child;
-    int status;
-    ssize_t received;
-    size_t used = 0;
-
-    if (pipe(pipe_fds) < 0) return 0;
-    child = fork();
-    if (child < 0) {
-        close(pipe_fds[0]); close(pipe_fds[1]); return 0;
-    }
-    if (child == 0) {
-        int null_fd = open("/dev/null", O_WRONLY);
-        dup2(pipe_fds[1], STDOUT_FILENO);
-        if (null_fd >= 0) dup2(null_fd, STDERR_FILENO);
-        close(pipe_fds[0]); close(pipe_fds[1]);
-        if (null_fd >= 0) close(null_fd);
-        execlp(command, command, argument1, argument2, (char *)NULL);
-        _exit(127);
-    }
-    close(pipe_fds[1]);
-    while (used + 1 < capacity) {
-        received = read(pipe_fds[0], output + used, capacity - used - 1);
-        if (received <= 0) break;
-        used += (size_t)received;
-    }
-    close(pipe_fds[0]);
-    output[used] = '\0';
-    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) ||
-        WEXITSTATUS(status) != 0)
-        return 0;
-    return 1;
-}
-
-static int run_capture_command3(const char *command, const char *argument1,
-                                const char *argument2, const char *argument3,
-                                char *output, size_t capacity)
-{
-    int pipe_fds[2];
-    pid_t child;
-    int status;
-    ssize_t received;
-    size_t used = 0;
-
-    if (pipe(pipe_fds) < 0) return 0;
-    child = fork();
-    if (child < 0) {
-        close(pipe_fds[0]); close(pipe_fds[1]); return 0;
-    }
-    if (child == 0) {
-        int null_fd = open("/dev/null", O_WRONLY);
-        dup2(pipe_fds[1], STDOUT_FILENO);
-        if (null_fd >= 0) dup2(null_fd, STDERR_FILENO);
-        close(pipe_fds[0]); close(pipe_fds[1]);
-        if (null_fd >= 0) close(null_fd);
-        execlp(command, command, argument1, argument2, argument3,
-               (char *)NULL);
-        _exit(127);
-    }
-    close(pipe_fds[1]);
-    while (used + 1 < capacity) {
-        received = read(pipe_fds[0], output + used, capacity - used - 1);
-        if (received <= 0) break;
-        used += (size_t)received;
-    }
-    close(pipe_fds[0]);
-    output[used] = '\0';
-    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) ||
-        WEXITSTATUS(status) != 0)
-        return 0;
-    return 1;
-}
-
 static int update_package_valid(const char *path, const char *expected_sha,
                                 char *detail, size_t detail_capacity)
 {
@@ -33888,13 +33724,15 @@ static int update_package_valid(const char *path, const char *expected_sha,
     char package_name[128];
     char *space;
 
-    if (!run_capture_command("sha256sum", path, digest, sizeof(digest)) ||
+    if (!run_capture_command((const char *const[]){"sha256sum", path, NULL},
+                             digest, sizeof(digest)) ||
         strncmp(digest, expected_sha, 64) != 0) {
         snprintf(detail, detail_capacity, "SHA-256 verification failed");
         return 0;
     }
-    if (!run_capture_command3("dpkg-deb", "--field", path, "Package",
-                              package_name, sizeof(package_name))) {
+    if (!run_capture_command((const char *const[]){"dpkg-deb", "--field", path,
+                                                   "Package", NULL},
+                             package_name, sizeof(package_name))) {
         snprintf(detail, detail_capacity, "not a readable Debian package");
         return 0;
     }

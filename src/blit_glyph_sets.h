@@ -1071,12 +1071,6 @@ static const BlitGlyphSet *blit_glyph_set_find_view(const BlitGlyphView *view, c
     return common;
 }
 
-/* A set by id in the system view. */
-static const BlitGlyphSet *blit_glyph_set_find(const char *id, size_t n)
-{
-    return blit_glyph_set_find_view(NULL, id, n);
-}
-
 /* The first name in the set bytewise after `after` (n octets; n 0 is the
    set's first name), as an index into the table. */
 static size_t blit_glyph_name_after(const BlitGlyphSet *set, const char *after, size_t n)
