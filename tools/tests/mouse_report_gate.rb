@@ -67,12 +67,18 @@ end
 # shell's printf. It must not be a real ESC byte: a JSON-encoded control
 # character does not survive the server's argument parser (see the
 # json_string_array issue).
+#
+# `ready` follows the modes down the same stream, so once it is on the surface
+# they are set.
 def reporting_session(modes, prefix: '', tail: 'cat -v')
-  json('POST', '/v1/terminal-sessions',
-       'command' => '/bin/sh',
-       'arguments' => ['-c', "#{prefix}printf '#{modes}'; #{tail}"],
-       'display_id' => 'display-1',
-       'surface' => { 'width' => 60, 'height' => 8 })
+  session = json('POST', '/v1/terminal-sessions',
+                 'command' => '/bin/sh',
+                 'arguments' => ['-c', "#{prefix}printf '#{modes}ready'; #{tail}"],
+                 'display_id' => 'display-1',
+                 'surface' => { 'width' => 60, 'height' => 8 })
+  found, text = wait_for(session.fetch('surface_id'), 'ready')
+  abort("mouse-report gate: the session never started: #{text.inspect}") unless found
+  session
 end
 
 def move_to(column, row, offset = 2)
@@ -136,7 +142,6 @@ failures = []
 # the wire is 96, which is a backtick; wheel-down is 97, an 'a'. Sending 64 and
 # 65 instead spells '@' and 'A' and decodes as button 0.
 legacy = reporting_session('\\033[?1000h')
-sleep 2.0
 move_to(1, 1)
 request('POST', '/v1/input/inject', 'kind' => 'pointer_wheel', 'delta' => 1)
 found, text = wait_for(legacy.fetch('surface_id'), '^[[M')
@@ -160,7 +165,6 @@ delete_session(legacy.fetch('id'))
 # A press and release of button 0 at column 3, row 1 is one report, button
 # byte 32 (space), column byte 35 (#), row byte 33 (!).
 x10 = reporting_session('\\033[?9h')
-sleep 2.0
 move_to(3, 1)
 request('POST', '/v1/input/inject', 'kind' => 'pointer_button', 'button' => 0, 'pressed' => true)
 request('POST', '/v1/input/inject', 'kind' => 'pointer_button', 'button' => 0, 'pressed' => false)
@@ -184,7 +188,6 @@ end
 
 # 1002 is button-event tracking: a hover is not a drag.
 tracking = reporting_session('\033[?1002h\033[?1006h')
-sleep 2.0
 [1, 5, 9].each { |column| move_to(column, 1); sleep 0.3 }
 hovered = motions(tracking.fetch('surface_id'))
 unless hovered.empty?
@@ -216,7 +219,6 @@ delete_session(tracking.fetch('id'))
 
 # 1003 is any-event tracking: a bare hover is reported.
 any_event = reporting_session('\033[?1003h\033[?1006h')
-sleep 2.0
 [1, 5, 9].each { |column| move_to(column, 2); sleep 0.3 }
 anywhere = motions(any_event.fetch('surface_id'))
 if anywhere.length < 2
@@ -230,7 +232,6 @@ delete_session(any_event.fetch('id'))
 # where the pointer is rather than which cell it is in. The mode is asked for
 # with DECRQM first, the way a program finds out it can have it.
 pixels = reporting_session('\\033[?1016$p\\033[?1003h\\033[?1016h')
-sleep 2.0
 asked, text = wait_for(pixels.fetch('surface_id'), '^[[?1016;')
 if !asked
   failures << "DECRQM for 1016 had no answer: #{text.inspect}"
@@ -298,7 +299,6 @@ end
 deaf = reporting_session('\\033[?1000h\\033[?1006h',
                          prefix: 'stty raw -echo 2>/dev/null; ',
                          tail: 'sleep 60')
-sleep 2.0
 before = dropped_reports
 # Fill the input queue: the child puts its tty in raw mode so the queue
 # applies backpressure instead of discarding, and never reads stdin.

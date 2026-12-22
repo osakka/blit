@@ -74,6 +74,26 @@ def cell(bmp, inset, column, row)
   map
 end
 
+# The first screenshot the block accepts, or the last one after 5 s: the case's
+# own checks then say what is wrong with it. The block looks for something only
+# this case paints, since the previous case's cells can still be on screen.
+def painted
+  deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+  loop do
+    shot = screenshot
+    return shot if yield(shot) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+    sleep 0.05
+  end
+end
+
+# A glyph on black: some of the cell lit, not the whole of it, which is the
+# cursor waiting on a cell nothing has been written to yet.
+def glyph_in?(shot, inset, column)
+  lit = cell(shot, inset, column, 0).values.count { |colour| colour != 0 }
+  lit >= 10 && lit < CELL_W * CELL_H / 2
+end
+
 def json(method, path, body = nil)
   response = request(method, path, body)
   unless response.code.start_with?('2')
@@ -121,10 +141,8 @@ failures = []
 # onto the X. The glyph must survive, in a second colour, in exactly the same
 # pixels it occupied before.
 id = session("printf 'X\\n'; sleep 2.5; printf '\\033[1;1H'; sleep 60")
-sleep 1.5
-without_cursor = cell(screenshot, inset, 0, 0)
-sleep 2.5
-with_cursor = cell(screenshot, inset, 0, 0)
+without_cursor = cell(painted { |s| glyph_in?(s, inset, 0) }, inset, 0, 0)
+with_cursor = cell(painted { |s| cell(s, inset, 0, 0) != without_cursor }, inset, 0, 0)
 request('DELETE', "/v1/terminal-sessions/#{id}")
 
 glyph = without_cursor.select { |_, colour| colour != 0 }.keys.sort
@@ -150,8 +168,7 @@ end
 # used to be drawn as a second strike one pixel over, which is what bold is,
 # so the two were pixel-identical.
 id = session("printf '\\033[1mX\\033[0m \\033[3mX\\033[0m X\\n'; sleep 60")
-sleep 2.0
-attributes = screenshot
+attributes = painted { |s| [0, 2, 4].all? { |column| glyph_in?(s, inset, column) } }
 request('DELETE', "/v1/terminal-sessions/#{id}")
 shapes = { 'bold' => 0, 'italic' => 2, 'plain' => 4 }.transform_values do |column|
   cell(attributes, inset, column, 0).select { |_, colour| colour != 0 }.keys.sort
@@ -170,16 +187,14 @@ end
 # It used to reach only the OSC 10/11 answer, so an application was told one
 # colour and shown another.
 id = session("printf 'X'; sleep 60", 'DT_INK' => '#ff0000')
-sleep 2.0
-ink = cell(screenshot, inset, 0, 0).values.tally
+ink = cell(painted { |s| cell(s, inset, 0, 0).value?(0xff0000) }, inset, 0, 0).values.tally
 request('DELETE', "/v1/terminal-sessions/#{id}")
 unless ink.fetch(0xff0000, 0) >= 10
   failures << "DT_INK=#ff0000 painted no red glyph pixels: #{ink.inspect}"
 end
 
 id = session('sleep 60', 'DT_FACE' => '#0000ff')
-sleep 2.0
-face = cell(screenshot, inset, 5, 5).values.tally
+face = cell(painted { |s| cell(s, inset, 5, 5).value?(0x0000ff) }, inset, 5, 5).values.tally
 request('DELETE', "/v1/terminal-sessions/#{id}")
 unless face.fetch(0x0000ff, 0) == CELL_W * CELL_H
   failures << "DT_FACE=#0000ff did not paint a blank cell blue: #{face.inspect}"
@@ -201,9 +216,8 @@ unless defaults_write.code == '200'
   abort("cell-paint gate: terminal defaults write #{defaults_write.code} " \
         "#{defaults_write.body}")
 end
-sleep 2.0
+defaults_cell = cell(painted { |s| cell(s, inset, 10, 5).value?(0x204060) }, inset, 10, 5).values.tally
 defaults_state = json('GET', "/v1/terminal-sessions/#{id}")
-defaults_cell = cell(screenshot, inset, 10, 5).values.tally
 request('DELETE', "/v1/terminal-sessions/#{id}")
 unless defaults_state.fetch('terminal_defaults').fetch('background') == '#204060'
   failures << "API terminal default background was not reported: " \
@@ -217,8 +231,7 @@ end
 # OSC 10 is also a set, not only a query: a client that changes the default
 # repaints every unstyled cell.
 id = session("printf '\\033]10;rgb:0000/ff00/0000\\033\\\\X'; sleep 60")
-sleep 2.0
-osc = cell(screenshot, inset, 0, 0).values.tally
+osc = cell(painted { |s| cell(s, inset, 0, 0).value?(0x00ff00) }, inset, 0, 0).values.tally
 request('DELETE', "/v1/terminal-sessions/#{id}")
 unless osc.fetch(0x00ff00, 0) >= 10
   failures << "OSC 10 set to green painted no green glyph pixels: #{osc.inspect}"
@@ -231,8 +244,11 @@ answers = File.join(Dir.tmpdir, "blit-cell-paint-osc4-#{Process.pid}")
 id = session("stty raw -echo min 0 time 10; printf '\\033[?25l\\033]4;67;?;250;?\\033\\\\'; " \
              "r=$(dd bs=1 count=56 2>/dev/null); printf '%s' \"$r\" > #{answers}; " \
              "printf '\\033[48;5;67m \\033[48;5;250m '; sleep 60")
-sleep 2.0
-palette_shot = screenshot
+# Two filled cells, neither black nor alike, after the answers are in the file.
+palette_shot = painted do |s|
+  fills = [0, 1].map { |column| cell(s, inset, column, 0).values.uniq }
+  File.exist?(answers) && fills.all? { |f| f.length == 1 && f != [0] } && fills.uniq.length == 2
+end
 request('DELETE', "/v1/terminal-sessions/#{id}")
 told = File.exist?(answers) ? File.binread(answers) : ''
 File.delete(answers) if File.exist?(answers)
@@ -271,8 +287,7 @@ written = request('PUT', "/v1/surfaces/#{bold_surface}/cells",
 unless %w[200 204].include?(written.code)
   abort("cell-paint gate: bold fixture write #{written.code} #{written.body}")
 end
-sleep 2.0
-bold_shot = screenshot
+bold_shot = painted { |s| [0, 1].all? { |column| cell(s, inset, column, 2).value?(0x204060) } }
 drawn = cell(bold_shot, inset, 0, 2).values.count { |c| c != 0x204060 }
 spill = cell(bold_shot, inset, 1, 2).values.tally.reject { |c, _| c == 0x204060 }
 request('DELETE', "/v1/terminal-sessions/#{holder.fetch('id')}")
