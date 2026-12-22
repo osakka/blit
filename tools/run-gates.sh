@@ -586,6 +586,7 @@ suite_renderer() {
     run_serial_gate performance_panel_gate.rb ruby tools/tests/performance_panel_gate.rb
     run_gate overlay_translucency_gate.rb ruby tools/tests/overlay_translucency_gate.rb
     run_gate under_text_picture_gate.rb ruby tools/tests/under_text_picture_gate.rb
+    run_gate cursor_trail_gate.rb ruby tools/tests/cursor_trail_gate.rb
     run_gate arabic_typing_gate.rb ruby tools/tests/arabic_typing_gate.rb
     run_gate display_zoom_gate.rb ruby tools/tests/display_zoom_gate.rb
     run_serial_gate zoomed_effects_gate.rb ruby tools/tests/zoomed_effects_gate.rb

@@ -730,6 +730,10 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
                     }
                 }
                 surface->damage_valid = 0;
+                surface->cursor_presented = cursor_drawn(surface,
+                    views[surface_index].cursor_x, views[surface_index].cursor_y,
+                    views[surface_index].cursor_visible,
+                    views[surface_index].cursor_style);
                 if (surface->graphics_damage_prepared)
                     blit_graphics_scene_assign(&surface->graphics_presented,
                                                &surface->graphics_prepared);

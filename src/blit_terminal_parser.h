@@ -1238,8 +1238,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                     surface->cursor_x = surface->width - 1;
                 if (surface->cursor_y >= surface->height)
                     surface->cursor_y = surface->height - 1;
-                mark_cursor_damage(surface, surface->cursor_x,
-                                   surface->cursor_y);
             }
         }
         if (terminal_csi_has_mode(sequence, 1))
@@ -1248,7 +1246,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
             session->terminal_origin_mode = enabled;
             surface->cursor_x = 0;
             surface->cursor_y = enabled ? surface->scroll_top : 0;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         }
         if (terminal_csi_has_mode(sequence, 66))
             session->terminal_application_keypad = enabled;
@@ -1283,9 +1280,7 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
             terminal_set_synchronized(session, surface, enabled);
         if (terminal_csi_has_mode(sequence, 25)) {
             int cursor_was_visible = surface->cursor_visible;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
             surface->cursor_visible = enabled;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
             /* The cursor is composited into the cached scene texture.  A
              * visibility transition must invalidate the complete surface:
              * the old cursor can otherwise survive as pixels even though the
@@ -1510,7 +1505,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                 surface->cursor_x = surface->width - 1;
             if (surface->cursor_y >= surface->height)
                 surface->cursor_y = surface->height - 1;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         }
     } else if (private_mode && (command == 'h' || command == 'l') &&
                has_first && first == 1) {
@@ -1521,7 +1515,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         surface->cursor_x = 0;
         surface->cursor_y = session->terminal_origin_mode ?
             surface->scroll_top : 0;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (private_mode && (command == 'h' || command == 'l') &&
                has_first && first == 66) {
         session->terminal_application_keypad = command == 'h';
@@ -1549,9 +1542,7 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
     } else if (private_mode && (command == 'h' || command == 'l') &&
                has_first && first == 25) {
         int cursor_was_visible = surface->cursor_visible;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         surface->cursor_visible = command == 'h';
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         if (cursor_was_visible != surface->cursor_visible)
             mark_surface_full_damage(surface);
     } else if (!private_mode && intermediate == '$' && command == 'x') {
@@ -1610,7 +1601,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                records the VT style even when the backend does not animate
                the blinking variants. */
             surface->cursor_style = style == 0 ? 1 : style;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         }
     } else if (command == 'H' || command == 'f') {
         surface->cursor_y = has_first && first > 0 ? first - 1 : 0;
@@ -1636,14 +1626,12 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         if (surface->cursor_x >= surface->width)
             surface->cursor_x = surface->width - 1;
         session->terminal_wrap_pending = 0;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (intermediate == 0 && (command == 'A' || command == 'B' ||
                                      command == 'C' || command == 'D')) {
         /* Only without an intermediate: `CSI n SP A..D` are ECMA-48's
            SR, GSM, GSS and FNT, not cursor movements (FNT, font
            selection, is how a program may one day pick a face). */
         int amount = has_first && first > 0 ? first : 1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         if (command == 'A') surface->cursor_y -= amount;
         if (command == 'B') surface->cursor_y += amount;
         if (command == 'C') surface->cursor_x += amount;
@@ -1661,13 +1649,11 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
             surface->cursor_x = surface->width - 1;
         if (surface->cursor_y >= surface->height)
             surface->cursor_y = surface->height - 1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'a') {
         int amount = has_first && first > 0 ? first : 1;
         surface->cursor_x += amount;
         if (surface->cursor_x >= surface->width)
             surface->cursor_x = surface->width - 1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'e') {
         int amount = has_first && first > 0 ? first : 1;
         surface->cursor_y += amount;
@@ -1677,7 +1663,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         } else if (surface->cursor_y >= surface->height) {
             surface->cursor_y = surface->height - 1;
         }
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (intermediate == 0 && (command == '@' || command == 'P')) {
         int amount = has_first && first > 0 ? first : 1;
         int left = surface_line_start(surface);
@@ -1727,7 +1712,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         while (count-- > 0 && surface->cursor_x > 0)
             surface->cursor_x = terminal_previous_tab(surface,
                                                       surface->cursor_x);
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'I') {
         int count = has_first && first > 0 ? first : 1;
         /* CHT stops once the cursor stops moving, at the last column, as CBT
@@ -1742,7 +1726,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                 break;
             surface->cursor_x = next;
         }
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (intermediate == 0 && (command == 'L' || command == 'M')) {
         int count = has_first && first > 0 ? first : 1;
         int top = surface->cursor_y;
@@ -1794,12 +1777,10 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                 surface->cursor_y = surface->height - 1;
         }
         surface->cursor_x = 0;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'G' || command == '`') {
         surface->cursor_x = has_first && first > 0 ? first - 1 : 0;
         if (surface->cursor_x >= surface->width)
             surface->cursor_x = surface->width - 1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'd') {
         surface->cursor_y = has_first && first > 0 ? first - 1 : 0;
         if (session->terminal_origin_mode) {
@@ -1808,7 +1789,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                 surface->cursor_y = surface->scroll_bottom;
         } else if (surface->cursor_y >= surface->height)
             surface->cursor_y = surface->height - 1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
     } else if (command == 'g') {
         int mode = has_first ? first : 0;
         if (mode == 0 && surface->cursor_x >= 0 &&
@@ -2360,14 +2340,10 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
                 /* ECMA-48 permits C0 controls to execute inside CSI without
                    terminating the sequence. */
                 if (byte == '\r') {
-                    mark_cursor_damage(surface, surface->cursor_x,
-                                       surface->cursor_y);
                     surface->cursor_x = surface->cursor_x < surface_line_start(surface) ?
                         0 : surface_line_start(surface);
                     session->terminal_wrap_pending = 0;
                 } else if (byte == '\n' || byte == '\v' || byte == '\f') {
-                    mark_cursor_damage(surface, surface->cursor_x,
-                                       surface->cursor_y);
                     if (session->terminal_newline_mode)
                         surface->cursor_x = 0;
                     terminal_index(session, surface);
@@ -2376,8 +2352,6 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
                     if (session->terminal_wrap_pending)
                         session->terminal_wrap_pending = 0;
                     else if (surface->cursor_x > 0) --surface->cursor_x;
-                    mark_cursor_damage(surface, surface->cursor_x,
-                                       surface->cursor_y);
                 } else {
                     surface->cursor_x = terminal_next_tab(surface,
                                                           surface->cursor_x);
@@ -2440,7 +2414,6 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
                 byte == 0x9e ? '^' : '_';
             offset += c1_width;
         } else if (byte == '\r') {
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
             /* CR returns to the left margin when the cursor is inside the
                margins, and to column zero when it is outside -- which is
                what a VT does, and is column zero for every client that has
@@ -2450,7 +2423,6 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
             session->terminal_wrap_pending = 0;
             ++offset;
         } else if (byte == '\n' || byte == '\v' || byte == '\f') {
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
             if (session->terminal_newline_mode)
                 surface->cursor_x = surface_cursor_within_margins(surface) ?
                     surface_line_start(surface) : 0;
@@ -2464,7 +2436,6 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
                 --surface->cursor_x;
             else if (!surface->lrmm_enabled && surface->cursor_x > 0)
                 --surface->cursor_x;
-            mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
             ++offset;
         } else if (byte == '\t') {
             int next = terminal_next_tab(surface, surface->cursor_x);
@@ -2487,8 +2458,6 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
             offset += c1_width;
         } else if (byte == 0x85) {
             /* C1 NEL: next line, equivalent to CR followed by IND. */
-            mark_cursor_damage(surface, surface->cursor_x,
-                               surface->cursor_y);
             surface->cursor_x = 0;
             terminal_index(session, surface);
             session->terminal_wrap_pending = 0;
@@ -2558,7 +2527,9 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
     /* Consumed bytes are not necessarily visible changes. Hidden cursor
        motion, SGR/mouse modes, protocol queries and partial string/UTF-8
        payloads must not advance the painted surface revision. The actual
-       cell, visible-cursor and completed graphics paths mark damage. */
+       cell and completed graphics paths mark damage; the cursor's is
+       settled here, wherever the bytes left it. */
+    settle_cursor_damage(surface);
     return surface->damage_valid;
 }
 

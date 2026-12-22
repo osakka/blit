@@ -286,7 +286,6 @@ static void remove_http_client(BlitRuntime *runtime, int index);
 static void update_unlink_staged(BlitHttpClient *client);
 static void terminal_clear_cell(BlitSurface *surface, int x, int y);
 static void terminal_clear_wide_overlap(BlitSurface *surface, int x, int y);
-static void mark_cursor_damage(BlitSurface *surface, int x, int y);
 static void mark_surface_full_damage(BlitSurface *surface);
 static void terminal_clear_active_screen(BlitSurface *surface);
 static BlitSurface *find_surface_id(BlitRuntime *runtime,

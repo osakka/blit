@@ -580,15 +580,6 @@ static void mark_surface_damage(BlitSurface *surface, int x, int y)
                         &surface->damage_height, x, y, 1, 1);
 }
 
-/* Cursor movement is not visual damage while the terminal cursor is hidden.
- * Hibr moves its logical cursor frequently while painting wallpaper and UI;
- * scheduling a frame for each invisible move defeats cell damage suppression. */
-static void mark_cursor_damage(BlitSurface *surface, int x, int y)
-{
-    if (surface != NULL && surface->cursor_visible)
-        mark_surface_damage(surface, x, y);
-}
-
 static void mark_surface_damage_width(BlitSurface *surface, int x, int y,
                                       int width)
 {
@@ -626,6 +617,42 @@ static void mark_surface_damage_rect(BlitSurface *surface, int x, int y,
     blit_damage_include(&surface->damage_valid, &surface->damage_x,
                         &surface->damage_y, &surface->damage_width,
                         &surface->damage_height, x, y, right - x, bottom - y);
+}
+
+static BlitCursorDrawn cursor_drawn(const BlitSurface *surface, int x, int y,
+                                    int visible, int style)
+{
+    BlitCursorDrawn drawn = {0};
+    uint32_t attributes;
+    if (!visible || x < 0 || y < 0 || y >= surface->height || surface->width < 1)
+        return drawn;
+    if (x >= surface->width) x = surface->width - 1;
+    attributes = surface->rows[y].cells[x].attributes;
+    if ((attributes & BLIT_ATTR_CONTINUATION) && x > 0)
+        attributes = surface->rows[y].cells[--x].attributes;
+    drawn.visible = 1;
+    drawn.x = x; drawn.y = y;
+    drawn.cells = (attributes & BLIT_ATTR_WIDE) ? 2 : 1;
+    drawn.style = style;
+    return drawn;
+}
+
+/* Called where a change to the surface ends: the cells the last frame's
+   cursor covers and the ones it covers now are damage if it moved, changed or
+   was hidden or shown. No command marks the cursor itself, and one that stays
+   hidden, as Hibr's does while it paints, is no damage at all. */
+static void settle_cursor_damage(BlitSurface *surface)
+{
+    const BlitCursorDrawn *was = &surface->cursor_presented;
+    BlitCursorDrawn now = cursor_drawn(surface, surface->cursor_x, surface->cursor_y,
+                                       surface->cursor_visible, surface->cursor_style);
+    if (now.visible == was->visible && now.x == was->x && now.y == was->y &&
+        now.cells == was->cells && now.style == was->style)
+        return;
+    if (was->visible)
+        mark_surface_damage_rect(surface, was->x, was->y, was->cells, 1);
+    if (now.visible)
+        mark_surface_damage_rect(surface, now.x, now.y, now.cells, 1);
 }
 
 static void mark_graphics_damage(BlitSurface *surface, int x, int y,
@@ -1611,12 +1638,11 @@ static int apply_cell_update(BlitSurface *surface, const char *json,
         if (json_key_cursor(cursor_state, "style") != NULL &&
             (!json_int(cursor_state, "style", &style) || style < 0 || style > 6))
             return -1;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
         surface->cursor_x = x;
         surface->cursor_y = y;
         surface->cursor_visible = visible;
         surface->cursor_style = style;
-        mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
+        settle_cursor_damage(surface);
         if (updated == 0)
             updated = 1;
     }

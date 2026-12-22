@@ -974,7 +974,6 @@ static void terminal_restore_cursor(BlitSession *session, BlitSurface *surface)
     if (surface->cursor_y >= surface->height)
         surface->cursor_y = surface->height - 1;
     session->terminal_wrap_pending = 0;
-    mark_cursor_damage(surface, surface->cursor_x, surface->cursor_y);
 }
 
 static int terminal_colour_reply(const char *value, char *reply,

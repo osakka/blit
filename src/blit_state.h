@@ -402,6 +402,11 @@ typedef struct {
     char reason[40];
 } BlitBlinkTrack;
 
+/* The cells a visible cursor covers, two for a wide character, and its style. */
+typedef struct {
+    int visible, x, y, cells, style;
+} BlitCursorDrawn;
+
 typedef struct {
     int used;
     unsigned long long id;
@@ -443,6 +448,8 @@ typedef struct {
     int damage_y;
     int damage_width;
     int damage_height;
+    /* The cursor in the last frame drawn; all zero when it was hidden. */
+    BlitCursorDrawn cursor_presented;
     /* Descriptor snapshots acknowledge only composed graphics (ADR0177). */
     BlitGraphicsScene graphics_presented;
     BlitGraphicsScene graphics_prepared;
