@@ -1,7 +1,7 @@
 # Terminal reference
 
 What Blit's terminal emulator understands, taken from the code
-(`src/blit_server.c`: parser `terminal_consume_chunk`, CSI
+(`src/blit_terminal_parser.h`: parser `terminal_consume_chunk`, CSI
 `terminal_apply_csi`, SGR `terminal_apply_sgr`, OSC `terminal_apply_osc`,
 DCS `terminal_apply_string`, Kitty graphics `terminal_apply_kitty`, the Glyph
 Protocol `terminal_apply_glyph_protocol`). Where

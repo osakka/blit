@@ -33,7 +33,7 @@ stream_types = schema.dig('paths','/v1/stream','get','x-blit-stream','messages')
 end
 # The dispatcher reads the message's own `type` member (security review
 # SR-20) and compares it by name.
-parsed_types = File.read(File.join(__dir__,'../../src/blit_server.c'))
+parsed_types = File.read(File.join(__dir__,'../../src/blit_stream.h'))
   .scan(/strcmp\(type, "([a-z_]+)"\) == 0/).flatten.uniq
 raise 'the stream dispatcher parses no typed message: this check is stale' if parsed_types.empty?
 missing_types = parsed_types - stream_types

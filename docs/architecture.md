@@ -40,22 +40,28 @@ Beside the main loop:
 
 ## The parts
 
+The server is one program compiled as one unit: `src/blit_server.c` holds the
+event loop, start and stop, and includes its parts, each a header that says so
+(ADR 0248). `src/blit_state.h` has every type the server keeps.
+
 | Part | Where | What it owns |
 | --- | --- | --- |
-| API gateway | `src/blit_server.c`, `src/blit_routes.h` | HTTP and WebSocket parsing, bearer tokens, the one table of routes and their handlers (`blit_routes[]`, held equal to the OpenAPI document by `api_schema_gate`), errors as `application/problem+json`, the event stream with replay and back-pressure |
-| Settings | `src/blit_server.c` | one revisioned document (`/v1/settings`), applied at start and on every change, written to `/var/lib/blit/settings.json` |
-| Sessions | `src/blit_server.c` | PTYs, child processes started with `execve` (no shell in between), their user, environment and lifecycle |
-| Terminal emulator | `src/blit_server.c`, `src/blit_graphics.h` | the byte parser, cells and attributes, scrollback, alternate screen, Kitty and Sixel images; see the [terminal reference](terminal.md) |
+| API gateway | `src/blit_http.h`, `src/blit_json.h`, `src/blit_routes.h`, `src/blit_stream.h` | HTTP and WebSocket parsing, bearer tokens, the one table of routes and their handlers (`blit_routes[]`, held equal to the OpenAPI document by `api_schema_gate`), errors as `application/problem+json`, the event stream with replay and back-pressure |
+| Settings | `src/blit_settings.h`, `src/blit_device_settings.h` | one revisioned document (`/v1/settings`), applied at start and on every change, written to `/var/lib/blit/settings.json` |
+| Sessions | `src/blit_sessions.h` | PTYs, child processes started with `execve` (no shell in between), their user, environment and lifecycle |
+| Terminal emulator | `src/blit_terminal_parser.h`, `src/blit_terminal_screen.h`, `src/blit_terminal_graphics.h`, `src/blit_grid.h`, `src/blit_surface.h`, `src/blit_graphics.h` | the byte parser, cells and attributes, scrollback, alternate screen, Kitty and Sixel images; see the [terminal reference](terminal.md) |
 | Frame socket | `src/blit_frames.h`, `src/blit_frames_input.h` | pictures by descriptor from programs on this machine: a sealed memfd (FRM1) or dmabuf (FRM3) per frame into a session's Kitty image, checked by session token and sender uid; the frame channel's version 5 grammar; input routes into a producer's own socket, with the keymap passed by memfd (ADR 0202, 0223, 0228) |
 | Wayland compositor | `src/blit_compositor.c`, `src/blit_compositor_wire.h` (its own program and package, `blit-compositor`) | programs in Hibr windows: each toplevel, popup and subsurface a picture on the frame channel, `WINDOW` lines to the desktop (geometry, states, move and resize), Blit's input on a socket per window, the clipboard and drag and drop bridged to Hibr's (`CLIP`), text input through hibr-ime; and the X window manager of its rootless Xwayland (X windows as pictures, X selections and XDND onto `CLIP`); it composites nothing and owns nothing either side owns (ADR 0228, ADR 0229) |
 | Topology | `src/blit_display_layout.h` | monitors, panes per monitor (up to 8×8), which session is in which pane |
-| Input | `src/blit_server.c`, `src/blit_touchpad.h`, `src/blit_input_*.h`, `src/blit_keyboard_xkb.h`, `src/blit_ime_root.h`, `src/blit_pointer_*.h` | evdev discovery and identity, keyboards from the system's xkb (ADR 0231), input methods from hibr-ime (Arabizi, ADR 0233), keyboard and pointer settings, the pointer's art, shake and busy states, routing to sessions, pointer lock |
+| Input | `src/blit_evdev.h`, `src/blit_input_devices.h`, `src/blit_pointer_input.h`, `src/blit_keyboard_input.h`, `src/blit_touchpad.h`, `src/blit_input_*.h`, `src/blit_keyboard_xkb.h`, `src/blit_ime_root.h`, `src/blit_pointer_*.h` | evdev discovery and identity, keyboards from the system's xkb (ADR 0231), input methods from hibr-ime (Arabizi, ADR 0233), keyboard and pointer settings, the pointer's art, shake and busy states, routing to sessions, pointer lock |
 | Glyphs | `src/blit_font.c`, `src/blit_raster.c`, `src/blit_font_registry.h` (generated from `assets/fonts/fonts.source.json`), `src/blit_cell_word.h`, `src/blit_cell_geometry.h`, `src/blit_window_glyphs.h`, `src/blit_control_glyphs.h`, `src/blit_player_glyphs.h`, `src/blit_slider_glyphs.h`, `src/blit_scrollbar_glyphs.h`, `src/blit_icon_codepoints.h`, `src/blit_glyph_sets.h` | the font registry (every face Blit ships, ADR 0243), text fonts, the glyph stack, HarfBuzz shaping, Arabic shaped as words (ADR 0241), colour glyphs, cell-exact line drawing, the icons at U+101000 with the old range mapped onto them, glyph sets by set and name, the glyph cache; the Glyph Protocol's answers are in the terminal emulator |
 | KMS | `src/blit_kms.c`, `src/blit_kms_hotplug.h` | connectors, modes, buffers, page flips, refresh scheduling, hotplug |
 | GPU compositor | `src/blit_gles.c`, `src/blit_kms_gles.c` | composing panes, glyphs, images and effects with OpenGL ES; Mesa is loaded at run time |
 | Effects | `src/blit_effects.h` | the one list of effects, their parameters and order, shared by both compositors |
+| Frames | `src/blit_schedule.h`, `src/blit_render.h` | when each output draws, and what changed since it last did |
+| Diagnostics | `src/blit_diagnostics.h` | logs, traces, counters and their documents |
 | Console | `src/blit_vt.c` | the virtual terminal Blit holds, console switching, the watchdog |
-| Sound | `src/blit_audio_control.h` | sound cards' mixers |
+| Sound | `src/blit_audio.h`, `src/blit_audio_control.h` | sound cards' mixers |
 | Update helper | `src/blit_update_helper.c`, `src/blit_release_signature.h`, `vendor/monocypher` (its own program, `blit-update-helper`) | the root half of an update: its own copy of each package, the checksums, the pair at one version, the release signature (Ed25519) under `/usr/lib/blit/release-keys`, one bounded `dpkg --install` |
 
 ## A frame

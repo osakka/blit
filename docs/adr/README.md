@@ -273,6 +273,7 @@ security policy, or compatibility rule requires a new ADR.
 - [0245 — Installable glyph sets -- a root-owned store, a ledger of codepoints, per-user views](0245-installable-glyph-sets.md)
 - [0246 — One cell grid, its rows reached through a table](0246-one-cell-grid.md)
 - [0247 — The event loop sleeps until something is due](0247-the-loop-sleeps.md)
+- [0248 — The server's source is divided by subject](0248-the-server-in-parts.md)
 
 ## Status
 
