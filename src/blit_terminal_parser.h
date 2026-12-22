@@ -1580,9 +1580,10 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         if (top >= 0 && bottom < surface->height && top < bottom) {
             surface->scroll_top = top;
             surface->scroll_bottom = bottom;
-            surface->cursor_x = 0;
-            surface->cursor_y = top;
-            mark_surface_damage(surface, 0, top);
+            /* Home: the page's, or the region's in origin mode. */
+            surface->cursor_x = session->terminal_origin_mode ?
+                surface_line_start(surface) : 0;
+            surface->cursor_y = session->terminal_origin_mode ? top : 0;
         }
     } else if (prefix == 0 && intermediate == 0 && command == 'm') {
         terminal_apply_sgr(session, sequence);
