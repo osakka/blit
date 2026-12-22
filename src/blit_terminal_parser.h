@@ -1278,16 +1278,8 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
             terminal_set_pointer_lock(session, enabled);
         if (terminal_csi_has_mode(sequence, 2026))
             terminal_set_synchronized(session, surface, enabled);
-        if (terminal_csi_has_mode(sequence, 25)) {
-            int cursor_was_visible = surface->cursor_visible;
+        if (terminal_csi_has_mode(sequence, 25))
             surface->cursor_visible = enabled;
-            /* The cursor is composited into the cached scene texture.  A
-             * visibility transition must invalidate the complete surface:
-             * the old cursor can otherwise survive as pixels even though the
-             * canonical cell state and cursor state are already hidden. */
-            if (cursor_was_visible != enabled)
-                mark_surface_full_damage(surface);
-        }
         if (terminal_csi_has_mode(sequence, 7))
             session->terminal_autowrap = enabled;
         if (terminal_csi_has_mode(sequence, 80)) {
@@ -1541,10 +1533,7 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         terminal_set_pointer_lock(session, command == 'h');
     } else if (private_mode && (command == 'h' || command == 'l') &&
                has_first && first == 25) {
-        int cursor_was_visible = surface->cursor_visible;
         surface->cursor_visible = command == 'h';
-        if (cursor_was_visible != surface->cursor_visible)
-            mark_surface_full_damage(surface);
     } else if (!private_mode && intermediate == '$' && command == 'x') {
         terminal_fill_rectangle(session, surface, params, param_count);
     } else if (!private_mode && intermediate == '$' && command == 'z') {
