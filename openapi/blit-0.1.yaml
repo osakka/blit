@@ -5147,7 +5147,10 @@ components:
               type: integer
               minimum: 0
               description: Successful output submissions across outputs (KMS page flips or modesets); each output is counted independently.
-            last_loop_gap_ms: {type: number, minimum: 0}
+            last_loop_gap_ms:
+              type: number
+              minimum: 0
+              description: Time the last pass of the event loop was busy, its sleep in select() left out (last_select_ms).
             max_loop_gap_ms: {type: number, minimum: 0}
             loop_gap_window_ms: {type: integer, minimum: 0}
             loop_gap_window_sequence: {type: integer, minimum: 0}

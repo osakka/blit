@@ -100,10 +100,15 @@ static void report_stuck(pid_t server)
     closedir(tasks);
 }
 
+static void (*vt_wake)(void);
+
+void blit_vt_set_wake(void (*wake)(void)) { vt_wake = wake; }
+
 static void vt_signal(int signal_number)
 {
     if (signal_number == SIGUSR1) release_pending = 1;
     if (signal_number == SIGUSR2) acquire_pending = 1;
+    if (vt_wake != NULL) vt_wake();
 }
 
 static int restore_vt(void)

@@ -22,7 +22,7 @@ require_relative 'gate_port'
 require_relative 'gate_server'
 
 SCROLL_RATIO_FLOOR = 0.3
-IDLE_WAKES_CEILING = 130
+IDLE_WAKES_CEILING = 6
 
 ROOT = File.expand_path('../..', __dir__)
 PORT = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19569'), 10))

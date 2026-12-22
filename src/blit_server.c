@@ -191,6 +191,10 @@ extern char **environ;
 #ifndef BLIT_LOGIN_PREFERRED_GRACE_US
 #define BLIT_LOGIN_PREFERRED_GRACE_US 10000000ULL
 #endif
+/* The longest the loop sleeps (ADR 0247). Whatever must happen sooner is a
+   descriptor in its select(), a loop_wake() or a deadline in its wait; what
+   is only looked at in passing (timeouts of seconds) may be this late. */
+#define BLIT_IDLE_WAIT_MS 250
 #define BLIT_NATIVE_QUERY_INTERVAL_US 1000000ULL
 #define BLIT_NATIVE_QUERY_DEADLINE_US 2000000ULL
 #define BLIT_NATIVE_OBSERVATION_TTL_US 3000000ULL
@@ -1717,7 +1721,6 @@ typedef struct {
     ino_t hibr_exe_ino;
     struct timespec hibr_exe_mtime;
     uint64_t hibr_checked_us;
-    int opener_notify[2];
     unsigned long long diagnostic_open_requests;
     unsigned long long diagnostic_open_requests_dropped;
     double diagnostic_max_open_ms;
@@ -2900,13 +2903,12 @@ static void advance_render_schedule(BlitRuntime *runtime, uint64_t now,
 
 static int render_wait_ms(BlitRuntime *runtime, uint64_t now)
 {
-    int wait_ms = 10;
+    int wait_ms = BLIT_IDLE_WAIT_MS;
     int i;
     uint32_t held;
     uint64_t not_before = now;
 
-    /* Wake for an animation tick when it is due, not at the next 10 ms poll,
-       which put the tick anywhere in the refresh. */
+    /* Wake for an animation tick when it is due. */
     for (i = 0; i < runtime->output_count && i < BLIT_MAX_DISPLAYS; ++i) {
         uint64_t next = runtime->animation_next_us[i];
         if (next == 0) continue;
@@ -2934,6 +2936,14 @@ static int render_wait_ms(BlitRuntime *runtime, uint64_t now)
             wait_ms = 0;
         else if ((int)((runtime->hud_next_us - now + 999ULL) / 1000ULL) < wait_ms)
             wait_ms = (int)((runtime->hud_next_us - now + 999ULL) / 1000ULL);
+    }
+    /* A frame barrier ends at its deadline, drawn or not. */
+    for (i = 0; i < runtime->output_count && i < BLIT_MAX_DISPLAYS; ++i) {
+        uint64_t until = runtime->hibr_frame_barrier_until_us[i];
+        if (until == 0) continue;
+        if (until <= now) { wait_ms = 0; break; }
+        if ((int)((until - now + 999ULL) / 1000ULL) < wait_ms)
+            wait_ms = (int)((until - now + 999ULL) / 1000ULL);
     }
     if (!runtime->render_pending)
         return wait_ms;
@@ -3145,10 +3155,42 @@ static void render_current_surfaces(BlitRuntime *runtime,
     render_outputs(runtime, &plan, output_mask, hold_scene);
 }
 
+/* The loop's one wake-up (ADR 0247): a byte in a pipe select() reads. A
+   signal handler or a worker thread that finished something calls loop_wake;
+   the loop then finds what it was by looking, as every pass does. A full pipe
+   means a wake is already on its way. */
+static int loop_wake_pipe[2] = {-1, -1};
+
+static int loop_wake_open(void)
+{
+    return pipe2(loop_wake_pipe, O_CLOEXEC | O_NONBLOCK) == 0;
+}
+
+static void loop_wake(void)
+{
+    int saved = errno;
+    ssize_t written = write(loop_wake_pipe[1], "", 1);
+    (void)written;
+    errno = saved;
+}
+
+static void loop_wake_drain(void)
+{
+    char drained[64];
+    while (read(loop_wake_pipe[0], drained, sizeof(drained)) > 0) {}
+}
+
 static void stop_server(int signal_number)
 {
     (void)signal_number;
     blit_running = 0;
+    loop_wake();
+}
+
+static void child_ended(int signal_number)
+{
+    (void)signal_number;
+    loop_wake();
 }
 
 static int restart_server_process(const BlitRuntime *runtime)
@@ -24549,6 +24591,7 @@ static void *settings_writer(void *argument)
         runtime->settings_result_ready = 1;
         runtime->settings_job_busy = 0;
         pthread_mutex_unlock(&runtime->settings_writer_lock);
+        loop_wake();
     }
     return NULL;
 }
@@ -28725,13 +28768,7 @@ static void *evdev_opener(void *argument)
                 if (opened.fd[kind] >= 0)
                     close(opened.fd[kind]);
         pthread_mutex_unlock(&runtime->opener_lock);
-        /* Wake select(). A full pipe means a wake is already pending, which
-           is all this byte means. */
-        {
-            char wake = 1;
-            ssize_t written = write(runtime->opener_notify[1], &wake, 1);
-            (void)written;
-        }
+        loop_wake();
     }
 }
 
@@ -28739,12 +28776,6 @@ static void start_evdev_opener(BlitRuntime *runtime)
 {
     if (runtime->opener_running)
         return;
-    if (pipe(runtime->opener_notify) != 0)
-        return;
-    fcntl(runtime->opener_notify[0], F_SETFL, O_NONBLOCK);
-    fcntl(runtime->opener_notify[0], F_SETFD, FD_CLOEXEC);
-    fcntl(runtime->opener_notify[1], F_SETFL, O_NONBLOCK);
-    fcntl(runtime->opener_notify[1], F_SETFD, FD_CLOEXEC);
     pthread_mutex_init(&runtime->opener_lock, NULL);
     pthread_cond_init(&runtime->opener_wake, NULL);
     runtime->opener_running = 1;
@@ -28753,10 +28784,6 @@ static void start_evdev_opener(BlitRuntime *runtime)
         /* No thread means the scan opens inline, as it did before: slower in
            the worst case, never wrong. */
         runtime->opener_running = 0;
-        close(runtime->opener_notify[0]);
-        close(runtime->opener_notify[1]);
-        runtime->opener_notify[0] = -1;
-        runtime->opener_notify[1] = -1;
         fprintf(stderr, "blit: evdev opener thread unavailable; device opens "
                         "run on the event loop\n");
     }
@@ -29097,13 +29124,9 @@ static void service_evdev_opener(BlitRuntime *runtime, int announce)
     BlitOpenedDevice batch[BLIT_MAX_OPEN_QUEUE];
     int count = 0;
     int i;
-    char drain[64];
 
     if (!runtime->opener_running)
         return;
-    while (runtime->opener_notify[0] >= 0 &&
-           read(runtime->opener_notify[0], drain, sizeof(drain)) > 0)
-        ;
     pthread_mutex_lock(&runtime->opener_lock);
     count = runtime->opener_result_count;
     for (i = 0; i < count; ++i)
@@ -33955,13 +33978,13 @@ enum { GLYPH_REQUESTER_NONE, GLYPH_REQUESTER_HTTP, GLYPH_REQUESTER_FRAME, GLYPH_
 static struct {
     int running;                /* the worker holds JOB */
     pthread_t thread;
-    int notify[2];              /* the worker's "done", for select */
+    volatile int done;         /* the worker has finished with JOB */
     int kind;                   /* GLYPH_REQUESTER_* */
     int client;                 /* HTTP: the waiting client; -1 once it went */
     unsigned long long frame_serial;
     char frame_req[12];
     BlitGlyphImport job;
-} glyph_import = {.notify = {-1, -1}, .client = -1};
+} glyph_import = {.client = -1};
 
 static void glyph_rescan_detach(int index);
 
@@ -33998,10 +34021,10 @@ static void glyph_import_release_parts(BlitGlyphImport *job)
 static void *glyph_import_worker(void *argument)
 {
     BlitGlyphImport *job = argument;
-    ssize_t written;
     blit_glyph_import_prepare(job);
     glyph_import_release_parts(job);
-    do written = write(glyph_import.notify[1], "x", 1); while (written < 0 && errno == EINTR);
+    glyph_import.done = 1;
+    loop_wake();
     return NULL;
 }
 
@@ -34079,9 +34102,7 @@ static void glyph_import_finish(BlitRuntime *runtime)
    everything it wrote is the loop's to read) and the import committed. */
 static void service_glyph_import(BlitRuntime *runtime)
 {
-    char drained[16];
-    if (!glyph_import.running) return;
-    if (read(glyph_import.notify[0], drained, sizeof(drained)) <= 0) return;
+    if (!glyph_import.running || !glyph_import.done) return;
     pthread_join(glyph_import.thread, NULL);
     glyph_import.running = 0;
     glyph_import_finish(runtime);
@@ -34123,9 +34144,8 @@ static void glyph_upload_finish(BlitRuntime *runtime, int index)
 static void glyph_import_start(BlitRuntime *runtime)
 {
     blit_glyph_store.importing = 1;
-    if (glyph_import.notify[0] < 0 && pipe2(glyph_import.notify, O_CLOEXEC | O_NONBLOCK) != 0)
-        glyph_import.notify[0] = glyph_import.notify[1] = -1;
-    if (glyph_import.notify[0] >= 0) {
+    glyph_import.done = 0;
+    {
         /* The worker takes no signal: the loop's are the loop's (as the
            compositor's log writer, src/blit_compositor.c). */
         sigset_t all, before;
@@ -34908,9 +34928,22 @@ int main(int argc, char **argv)
                      sizeof(runtime.command_allowlist), "%s",
                      command_allowlist);
     }
+    if (!loop_wake_open()) {
+        fprintf(stderr, "blit: cannot open the loop's wake-up pipe: %s\n", strerror(errno));
+        return 1;
+    }
     signal(SIGINT, stop_server);
     signal(SIGTERM, stop_server);
     signal(SIGPIPE, SIG_IGN);
+    {
+        struct sigaction ended;
+        memset(&ended, 0, sizeof(ended));
+        ended.sa_handler = child_ended;
+        ended.sa_flags = SA_RESTART | SA_NOCLDSTOP;
+        sigemptyset(&ended.sa_mask);
+        sigaction(SIGCHLD, &ended, NULL);
+    }
+    blit_vt_set_wake(loop_wake);
     display_guard_start(&runtime);
     discover_displays(&runtime);
     display_layouts_materialize(&runtime, 0);
@@ -35080,8 +35113,12 @@ int main(int argc, char **argv)
         if (runtime.diagnostic_loop_window_started_us == 0)
             runtime.diagnostic_loop_window_started_us = loop_started_us;
         if (runtime.diagnostic_last_loop_us != 0) {
+            /* Time the loop was busy, not asleep in select(): how long a key
+               could have waited. */
             double gap = (double)(loop_started_us -
-                                  runtime.diagnostic_last_loop_us) / 1000.0;
+                                  runtime.diagnostic_last_loop_us) / 1000.0 -
+                runtime.diagnostic_last_select_ms;
+            if (gap < 0.0) gap = 0.0;
             runtime.diagnostic_last_loop_gap_ms = gap;
             if (gap > runtime.diagnostic_max_loop_gap_ms)
                 runtime.diagnostic_max_loop_gap_ms = gap;
@@ -35216,11 +35253,8 @@ int main(int argc, char **argv)
             if (runtime.snd_watch_fd > max_fd)
                 max_fd = runtime.snd_watch_fd;
         }
-        if (runtime.opener_running && runtime.opener_notify[0] >= 0) {
-            FD_SET(runtime.opener_notify[0], &readable);
-            if (runtime.opener_notify[0] > max_fd)
-                max_fd = runtime.opener_notify[0];
-        }
+        FD_SET(loop_wake_pipe[0], &readable);
+        if (loop_wake_pipe[0] > max_fd) max_fd = loop_wake_pipe[0];
         for (i = 0; i < BLIT_MAX_STREAMS; ++i) {
             if (runtime.streams[i].used) {
                 FD_SET(runtime.streams[i].fd, &readable);
@@ -35232,11 +35266,6 @@ int main(int argc, char **argv)
             FD_SET(runtime.update_helper_fd, &readable);
             if (runtime.update_helper_fd > max_fd)
                 max_fd = runtime.update_helper_fd;
-        }
-        if (glyph_import.running) {
-            FD_SET(glyph_import.notify[0], &readable);
-            if (glyph_import.notify[0] > max_fd)
-                max_fd = glyph_import.notify[0];
         }
         for (i = 0; i < BLIT_MAX_HTTP_CLIENTS; ++i) {
             /* A client waiting for its install or its glyph import is not
@@ -35310,7 +35339,7 @@ int main(int argc, char **argv)
                 runtime.outputs_idle_since_us = now;
         }
         service_middle_button_deadlines(&runtime, now);
-        wait_ms = blit_vt_active() ? render_wait_ms(&runtime, now) : 100;
+        wait_ms = blit_vt_active() ? render_wait_ms(&runtime, now) : BLIT_IDLE_WAIT_MS;
         {
             int observer_wait = login_observer_wait_ms(&runtime, now);
             if (observer_wait >= 0 && observer_wait < wait_ms)
@@ -35389,16 +35418,17 @@ int main(int argc, char **argv)
         select_started_us = monotonic_us();
         blit_vt_phase("select: waiting for events");
         ready = select(max_fd + 1, &readable, &writable, NULL, &timeout);
-        blit_vt_phase("loop: after select");
-        service_native_console(&runtime);
-        if (!blit_running) break;
-        service_touchpad_deadlines(&runtime, monotonic_us());
         runtime.diagnostic_last_select_ms =
             (double)(monotonic_us() - select_started_us) / 1000.0;
         if (runtime.diagnostic_last_select_ms >
             runtime.diagnostic_max_select_ms)
             runtime.diagnostic_max_select_ms =
                 runtime.diagnostic_last_select_ms;
+        blit_vt_phase("loop: after select");
+        loop_wake_drain();
+        service_native_console(&runtime);
+        if (!blit_running) break;
+        service_touchpad_deadlines(&runtime, monotonic_us());
         service_middle_button_deadlines(&runtime, monotonic_us());
         if (kms_fd >= 0 && ready > 0 && FD_ISSET(kms_fd, &readable))
             kms_ready = 1;
@@ -35471,8 +35501,7 @@ int main(int argc, char **argv)
             if (runtime.update_helper_fd >= 0 &&
                 FD_ISSET(runtime.update_helper_fd, &readable))
                 service_update_helper(&runtime);
-            if (glyph_import.running && FD_ISSET(glyph_import.notify[0], &readable))
-                service_glyph_import(&runtime);
+            service_glyph_import(&runtime);
             for (i = 0; i < BLIT_MAX_HTTP_CLIENTS; ++i) {
                 if (runtime.http_clients[i].used &&
                     !runtime.http_clients[i].update_installing &&
@@ -35574,8 +35603,6 @@ int main(int argc, char **argv)
         pthread_cond_signal(&runtime.opener_wake);
         pthread_mutex_unlock(&runtime.opener_lock);
         pthread_join(runtime.opener_thread, NULL);
-        close(runtime.opener_notify[0]);
-        close(runtime.opener_notify[1]);
     }
     stop_sessions(&runtime);
     {
