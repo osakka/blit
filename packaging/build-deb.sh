@@ -291,6 +291,9 @@ elif [ -d "$ROOT/docs" ]; then
 else
 	cp -a "$BUNDLE/docs" "$stage/usr/share/doc/blit/"
 fi
+# The engineering ledger and the old plans are the repository's (#232).
+rm -rf "$stage/usr/share/doc/blit/docs/verification-status.md" \
+    "$stage/usr/share/doc/blit/docs/history"
 # ADR 0217: one copy. It used to be copied a second time to
 # /usr/lib/blit/docs, which nothing read.
 

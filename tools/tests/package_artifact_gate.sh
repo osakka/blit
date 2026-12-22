@@ -267,7 +267,7 @@ cmp -s <(git -C "$root" show "$documentation_commit:README.md") \
     echo "PACKAGE_ARTIFACT_FAIL root README differs from recorded documentation" >&2
     exit 1
 }
-for document in README.md features.md terminal.md roadmap.md verification-status.md diagnostic-capture.md; do
+for document in README.md features.md terminal.md roadmap.md diagnostic-capture.md; do
     cmp -s <(git -C "$root" show "$documentation_commit:docs/$document") \
         "$stage/usr/share/doc/blit/docs/$document" || {
         echo "PACKAGE_ARTIFACT_FAIL documentation differs from recorded commit: $document" >&2
@@ -275,6 +275,12 @@ for document in README.md features.md terminal.md roadmap.md verification-status
     }
 done
 # ADR 0217: the documentation is installed once.
+for ledger in verification-status.md history; do
+    if [ -e "$stage/usr/share/doc/blit/docs/$ledger" ]; then
+        echo "PACKAGE_ARTIFACT_FAIL docs/$ledger is the repository's, not the package's (#232)" >&2
+        exit 1
+    fi
+done
 if [ -e "$stage/usr/lib/blit/docs" ]; then
     echo "PACKAGE_ARTIFACT_FAIL second documentation copy /usr/lib/blit/docs present" >&2
     exit 1

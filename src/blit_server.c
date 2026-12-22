@@ -2096,6 +2096,13 @@ static int font_cell_dimension(const BlitFont *font, int horizontal,
     return scale_dimension(value, scale_tenths);
 }
 
+/* Past JSON's white space. */
+static const char *json_space(const char *cursor)
+{
+    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n') ++cursor;
+    return cursor;
+}
+
 static int parse_font_scale_text(const char *text)
 {
     char *end;
@@ -2108,8 +2115,7 @@ static int parse_font_scale_text(const char *text)
     value = strtod(text, &end);
     if (end == text || !(value >= 1.0 && value <= 3.0))
         return 0;
-    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
-        ++end;
+    end = (char *)json_space(end);
     if (*end != '\0')
         return 0;
     scaled = value * 10.0;
@@ -6486,29 +6492,6 @@ static int read_input_sidecar(BlitInputDevice *device, int identity,
     return 1;
 }
 
-static void read_input_device_strings(int fd, BlitInputDevice *device)
-{
-    struct input_id identity;
-    char text[256];
-
-    memset(&identity, 0, sizeof(identity));
-    if (ioctl(fd, EVIOCGID, &identity) == 0) {
-        device->bustype = identity.bustype;
-        device->vendor = identity.vendor;
-        device->product = identity.product;
-        device->version = identity.version;
-    }
-    memset(text, 0, sizeof(text));
-    if (ioctl(fd, EVIOCGNAME(sizeof(text) - 1), text) >= 0 && text[0] != '\0')
-        snprintf(device->name, sizeof(device->name), "%s", text);
-    memset(text, 0, sizeof(text));
-    if (ioctl(fd, EVIOCGUNIQ(sizeof(text) - 1), text) >= 0)
-        snprintf(device->uniq, sizeof(device->uniq), "%s", text);
-    memset(text, 0, sizeof(text));
-    if (ioctl(fd, EVIOCGPHYS(sizeof(text) - 1), text) >= 0)
-        snprintf(device->phys, sizeof(device->phys), "%s", text);
-}
-
 static BlitInputDevice *find_input_device_node(BlitRuntime *runtime,
                                                const char *node)
 {
@@ -6573,110 +6556,6 @@ static void assign_input_device_id(BlitRuntime *runtime,
     snprintf(device->id, sizeof(device->id), "input-node-%s",
              strrchr(device->node, '/') != NULL ?
                  strrchr(device->node, '/') + 1 : device->node);
-}
-
-/* Record what a probe of `node` found. Returns the table entry, or NULL when
-   the table is full. A device already in the table keeps its id: the id is
-   what a controller saves configuration against, and re-deriving it on every
-   scan would let an ordinal move under a client. */
-static BlitInputDevice *record_input_device(BlitRuntime *runtime,
-                                            const char *node, int fd,
-                                            int *discovered)
-{
-    BlitInputDevice *device = find_input_device_node(runtime, node);
-    unsigned kinds = 0;
-    unsigned capabilities = 0;
-    int created = 0;
-    int i;
-
-    if (discovered != NULL)
-        *discovered = 0;
-    if (device == NULL) {
-        for (i = 0; i < BLIT_MAX_INPUT_DEVICES; ++i)
-            if (!runtime->input_devices[i].used) {
-                device = &runtime->input_devices[i];
-                break;
-            }
-        if (device == NULL)
-            return NULL;
-        /* A reused record's xkb state is the old keyboard's (ADR 0231). */
-        if (device->xkb_state != NULL)
-            xkb_state_unref(device->xkb_state);
-        if (device->compose != NULL)
-            xkb_compose_state_unref(device->compose);
-        memset(device, 0, sizeof(*device));
-        device->used = 1;
-        device->enabled = 1;
-        device->sensitivity_percent = BLIT_INPUT_SENSITIVITY_DEFAULT;
-        device->scroll_step = BLIT_INPUT_SCROLL_STEP_DEFAULT;
-        device->middle_button_window_ms = BLIT_MIDDLE_BUTTON_WINDOW_DEFAULT;
-        device->middle_pending_button = -1;
-        device->middle_suppressed_buttons = 0;
-        /* Until EVIOCGLED reports this keyboard's own LED, assume its keypad
-           types digits -- what it did before NumLock was honoured at all. */
-        device->num_lock = 1;
-        device->caps_lock_boot = -1;
-        device->num_lock_boot = -1;
-        snprintf(device->node, sizeof(device->node), "%s", node);
-        snprintf(device->name, sizeof(device->name), "%s", node);
-        read_input_device_strings(fd, device);
-        read_input_sidecar(device, 1, NULL, NULL,
-                           &device->simulated_repeat_delay_ms,
-                           &device->simulated_repeat_period_ms);
-        assign_input_device_id(runtime, device);
-        device->first_seen_us = monotonic_us();
-        /* A device starts at revision 1, not 0: the revision is what a
-           configuring PATCH will carry in If-Match, and a resource that
-           exists at revision 0 has no first value to match against. */
-        device->revision = 1;
-        if (discovered != NULL)
-            *discovered = 1;
-        created = 1;
-    }
-    probe_input_device(fd, &kinds, &capabilities);
-    read_input_sidecar(device, 0, &kinds, &capabilities, NULL, NULL);
-    /* A probe that learned nothing is not the same as a device that is
-       nothing. Opening a node that is being torn down succeeds while every
-       EVIOC* ioctl on it fails, so `kinds` comes back zero -- and writing that
-       zero over a known device permanently demotes a keyboard to `other`,
-       after which the poll loop will never claim it again even once the
-       hardware is back. Measured on a node removed mid-scan: kinds went from
-       `pointer` to `other` and stayed there.
-
-       An existing device keeps what it was until a probe actually contradicts
-       it. A newly created one has nothing to keep, so zero is its honest
-       answer and `other` is what the inventory should say. */
-    if (kinds != 0 || capabilities != 0 || created) {
-        if (device->kinds != kinds || device->capabilities != capabilities)
-            ++device->revision;
-        device->kinds = kinds;
-        device->capabilities = capabilities;
-    }
-    /* ADR 0067, and *after* the kinds and capabilities are known. Applying
-       stored settings at the moment the entry is allocated looked like the
-       natural place and was wrong: the device's kinds were still zero, so a
-       keyboard property gated on EV_REP was refused by the same 422 that
-       protects a live PATCH. This is still the only place a device acquires
-       its id, so the boot scan and a hotplug an hour later come through here
-       alike, with no second code path to keep in step. */
-    if (created) {
-        settings_apply_input_device(runtime, device);
-        /* Read back whatever is now in force: for a device with no descriptor
-           yet that is the simulated pair, and for a real one the modifier
-           sync replaces it as soon as the descriptor registers. */
-        input_device_apply_repeat(runtime, device);
-    }
-    device->seen = 1;
-    device->last_seen_us = monotonic_us();
-    /* A device that was absent and is back. Configuration survives the gap,
-       which is the point of deriving the id from the device rather than from
-       its node number. */
-    if (!device->present) {
-        device->present = 1;
-        if (discovered != NULL && !*discovered)
-            *discovered = -1;
-    }
-    return device;
 }
 
 /* The modifier and layout state used when a key arrives from a keyboard with
@@ -6781,14 +6660,16 @@ static int input_device_configured(const BlitInputDevice *device)
         device->num_lock_boot >= 0;
 }
 
-/* Record what the opener thread found. The same bookkeeping as
-   record_input_device, from a record rather than from a live fd, because the
-   ioctls happened on the other thread. */
+/* Record what open_input_device found. Returns the table entry, or NULL when
+   the table is full. A device already in the table keeps its id: the id is
+   what a controller saves configuration against, and re-deriving it on every
+   scan would let an ordinal move under a client. */
 static BlitInputDevice *record_opened_device(BlitRuntime *runtime,
                                              const BlitOpenedDevice *opened,
                                              int *discovered)
 {
     BlitInputDevice *device = find_input_device_node(runtime, opened->path);
+    unsigned kinds, capabilities;
     int created = 0;
     int i;
 
@@ -6815,6 +6696,8 @@ static BlitInputDevice *record_opened_device(BlitRuntime *runtime,
         device->middle_button_window_ms = BLIT_MIDDLE_BUTTON_WINDOW_DEFAULT;
         device->middle_pending_button = -1;
         device->middle_suppressed_buttons = 0;
+        /* Until EVIOCGLED reports this keyboard's own LED, assume its keypad
+           types digits -- what it did before NumLock was honoured at all. */
         device->num_lock = 1;
         device->caps_lock_boot = -1;
         device->num_lock_boot = -1;
@@ -6832,30 +6715,50 @@ static BlitInputDevice *record_opened_device(BlitRuntime *runtime,
                            &device->simulated_repeat_period_ms);
         assign_input_device_id(runtime, device);
         device->first_seen_us = monotonic_us();
+        /* A device starts at revision 1, not 0: the revision is what a
+           configuring PATCH will carry in If-Match, and a resource that
+           exists at revision 0 has no first value to match against. */
         device->revision = 1;
         if (discovered != NULL)
             *discovered = 1;
         created = 1;
     }
-    {
-        unsigned kinds = opened->kinds;
-        unsigned capabilities = opened->capabilities;
-        read_input_sidecar(device, 0, &kinds, &capabilities, NULL, NULL);
+    kinds = opened->kinds;
+    capabilities = opened->capabilities;
+    read_input_sidecar(device, 0, &kinds, &capabilities, NULL, NULL);
+    /* A probe that learned nothing is not the same as a device that is
+       nothing. Opening a node that is being torn down succeeds while every
+       EVIOC* ioctl on it fails, so `kinds` comes back zero -- and writing that
+       zero over a known device demotes a keyboard to `other`. Measured on a
+       node removed mid-scan: kinds went from `pointer` to `other` and stayed
+       there.
+
+       An existing device keeps what it was until a probe actually contradicts
+       it. A newly created one has nothing to keep, so zero is its honest
+       answer and `other` is what the inventory should say. */
+    if (kinds != 0 || capabilities != 0 || created) {
         if (device->kinds != kinds || device->capabilities != capabilities)
             ++device->revision;
         device->kinds = kinds;
         device->capabilities = capabilities;
     }
-    /* The opener thread's path to a new entry, and the second of the two
-       places a device acquires its id. Both apply stored settings, or a
-       device opened off the thread would come up at the defaults while one
-       opened directly came up configured (ADR 0067). */
+    /* ADR 0067, and *after* the kinds and capabilities are known: with them
+       still zero, a keyboard property gated on EV_REP was refused by the same
+       422 that protects a live PATCH. This is the only place a device
+       acquires its id, so the boot scan and a hotplug an hour later come
+       through here alike. */
     if (created) {
         settings_apply_input_device(runtime, device);
+        /* Read back whatever is now in force: for a device with no descriptor
+           yet that is the simulated pair, and for a real one the modifier
+           sync replaces it as soon as the descriptor registers. */
         input_device_apply_repeat(runtime, device);
     }
     device->seen = 1;
     device->last_seen_us = monotonic_us();
+    /* A device that was absent and is back. Configuration survives the gap,
+       which is the point of deriving the id from the device rather than from
+       its node number. */
     if (!device->present) {
         device->present = 1;
         if (discovered != NULL && !*discovered)
@@ -7440,9 +7343,7 @@ static const char *json_key_cursor(const char *json, const char *key)
     size_t key_length = strlen(key);
     int depth = 0, level;
 
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n')
-        ++cursor;
+    cursor = json_space(cursor);
     level = *cursor == '{' ? 1 : 0;
     while (*cursor != '\0') {
         const char *quoted;
@@ -7483,15 +7384,23 @@ static const char *json_key_cursor(const char *json, const char *key)
             return NULL;
         if (match && index == key_length && depth == level) {
             const char *after = character + 1;
-            while (*after == ' ' || *after == '\t' || *after == '\r' ||
-                   *after == '\n')
-                ++after;
+            after = json_space(after);
             if (*after == ':')
                 return quoted;
         }
         cursor = character + 1;
     }
     return NULL;
+}
+
+/* The first character of KEY's value, NULL without one. json_key_cursor
+   matched the quoted key and the colon after it. */
+static const char *json_value_cursor(const char *json, const char *key)
+{
+    const char *cursor = json_key_cursor(json, key);
+    if (cursor == NULL) return NULL;
+    cursor = json_space(cursor + strlen(key) + 2);
+    return json_space(cursor + 1);
 }
 
 static int json_hex_digit(char c)
@@ -7629,17 +7538,9 @@ static int json_string(const char *json, const char *key, char *value,
     const char *cursor;
     size_t out = 0;
 
-    cursor = json_key_cursor(json, key);
+    cursor = json_value_cursor(json, key);
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor != ':')
-        return 0;
-    ++cursor;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     if (*cursor != '"')
         return 0;
     if (json_unescape(cursor + 1, value, capacity, &out) == NULL)
@@ -7652,17 +7553,9 @@ static int json_int(const char *json, const char *key, int *value)
     const char *cursor;
     char *end;
 
-    cursor = json_key_cursor(json, key);
+    cursor = json_value_cursor(json, key);
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor != ':')
-        return 0;
-    ++cursor;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     *value = (int)strtol(cursor, &end, 10);
     return end != cursor;
 }
@@ -7671,16 +7564,9 @@ static int json_bool(const char *json, const char *key, int *value)
 {
     const char *cursor;
 
-    cursor = json_key_cursor(json, key);
+    cursor = json_value_cursor(json, key);
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor++ != ':')
-        return 0;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     if (strncmp(cursor, "true", 4) == 0) {
         *value = 1;
         return 1;
@@ -7702,19 +7588,12 @@ static int json_object_slice(const char *cursor, char *out, size_t capacity);
 static int json_object_member(const char *json, const char *key, char *out,
                               size_t capacity)
 {
-    const char *cursor = json_key_cursor(json, key);
+    const char *cursor = json_value_cursor(json, key);
 
     if (capacity > 0)
         out[0] = '\0';
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor++ != ':')
-        return -1;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     if (*cursor != '{')
         return -1;
     return json_object_slice(cursor, out, capacity) ? 1 : -1;
@@ -7732,11 +7611,9 @@ static int json_output_placements(const char *json, char ids[][128],
 
     if (cursor == NULL) return 0;
     cursor += strlen("\"placements\"");
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
+    cursor = json_space(cursor);
     if (*cursor++ != ':') return -1;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
+    cursor = json_space(cursor);
     if (*cursor++ != '[') return -1;
     for (;;) {
         const char *object_start;
@@ -7761,8 +7638,7 @@ static int json_output_placements(const char *json, char ids[][128],
             return -1;
         ++count;
         cursor = object_end + 1;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n') ++cursor;
+        cursor = json_space(cursor);
         if (*cursor != ',' && *cursor != ']') return -1;
     }
 }
@@ -7803,16 +7679,9 @@ static int json_string_array(const char *json, const char *key,
     const char *cursor;
     int count = 0;
 
-    cursor = json_key_cursor(json, key);
+    cursor = json_value_cursor(json, key);
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor++ != ':')
-        return -1;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     if (*cursor++ != '[')
         return -1;
     for (;;) {
@@ -7826,8 +7695,7 @@ static int json_string_array(const char *json, const char *key,
         if (values[count] == NULL)
             return -1;
         ++count;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n') ++cursor;
+        cursor = json_space(cursor);
         if (*cursor != ',' && *cursor != ']')
             return -1;
     }
@@ -7843,16 +7711,9 @@ static int json_string_object(const char *json, const char *key,
     const char *cursor;
     int count = 0;
 
-    cursor = json_key_cursor(json, key);
+    cursor = json_value_cursor(json, key);
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
-    if (*cursor++ != ':')
-        return -1;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
     if (*cursor++ != '{')
         return -1;
     for (;;) {
@@ -7866,20 +7727,17 @@ static int json_string_object(const char *json, const char *key,
         if (keys[count] == NULL || keys[count][0] == '\0' ||
             strchr(keys[count], '=') != NULL)
             return -1;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n') ++cursor;
+        cursor = json_space(cursor);
         if (*cursor++ != ':')
             return -1;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n') ++cursor;
+        cursor = json_space(cursor);
         if (*cursor++ != '"')
             return -1;
         values[count] = json_pool_decode(pool, &cursor);
         if (values[count] == NULL)
             return -1;
         ++count;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n') ++cursor;
+        cursor = json_space(cursor);
         if (*cursor != ',' && *cursor != '}')
             return -1;
     }
@@ -8810,15 +8668,11 @@ static int json_object_scalars_with_nested(const char *object, char *out,
         if (*cursor != '"')
             return 0;
         ++cursor;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n')
-            ++cursor;
+        cursor = json_space(cursor);
         if (*cursor != ':')
             return 0;
         ++cursor;
-        while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-               *cursor == '\n')
-            ++cursor;
+        cursor = json_space(cursor);
         value = cursor;
         if (*cursor == '{' || *cursor == '[') {
             int depth = 0;
@@ -8936,9 +8790,7 @@ static const char *json_rejected_property(const char *object,
                 return NULL;
             after = name + length + 1;
             cursor = after - 1;
-            while (*after == ' ' || *after == '\t' || *after == '\r' ||
-                   *after == '\n')
-                ++after;
+            after = json_space(after);
             if (*after != ':' || depth != 1)
                 continue;
             for (i = 0; i < writable_count; ++i)
@@ -9308,11 +9160,9 @@ static int apply_cell_update(BlitSurface *surface, const char *json,
     if (cursor == NULL)
         return 0;
     cursor += strlen("\"cells\"");
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
+    cursor = json_space(cursor);
     if (*cursor == ':') ++cursor;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' ||
-           *cursor == '\n') ++cursor;
+    cursor = json_space(cursor);
     if (*cursor == '[') ++cursor;
     else cursor = NULL;
     while (cursor != NULL) {
@@ -9611,6 +9461,8 @@ static void terminal_alignment_test(BlitSurface *surface)
 
 static void terminal_store_cursor(BlitSavedCursor *saved,
                                   BlitSession *session, BlitSurface *surface);
+static void terminal_apply_cursor(const BlitSavedCursor *saved,
+                                  BlitSession *session, BlitSurface *surface);
 static void terminal_scrollback_show_live(BlitSurface *surface);
 static void terminal_scrollback_show_offset(BlitSurface *surface, int view);
 
@@ -9658,20 +9510,7 @@ static void terminal_leave_alternate(BlitSession *session,
     session->terminal_wrap_pending = 0;
     if (mode == 1049 && session->terminal_alternate_saved_cursor.valid) {
         BlitSavedCursor *saved = &session->terminal_alternate_saved_cursor;
-        surface->cursor_x = saved->x;
-        surface->cursor_y = saved->y;
-        session->terminal_foreground = saved->foreground;
-        session->terminal_background = saved->background;
-        session->terminal_attributes = saved->attributes;
-        session->terminal_foreground_set = saved->foreground_set;
-        session->terminal_background_set = saved->background_set;
-        session->terminal_underline_color = saved->underline_color;
-        session->terminal_underline_color_set = saved->underline_color_set;
-        memcpy(session->terminal_charset_dec, saved->charset_dec,
-               sizeof(session->terminal_charset_dec));
-        session->terminal_charset_gl = saved->charset_gl;
-        session->terminal_origin_mode = saved->origin_mode;
-        session->terminal_autowrap = saved->autowrap;
+        terminal_apply_cursor(saved, session, surface);
         saved->valid = 0;
     }
     if (surface->cursor_x >= surface->width)
@@ -10502,6 +10341,25 @@ static void terminal_store_cursor(BlitSavedCursor *saved,
     saved->autowrap = session->terminal_autowrap;
 }
 
+static void terminal_apply_cursor(const BlitSavedCursor *saved,
+                                  BlitSession *session, BlitSurface *surface)
+{
+    surface->cursor_x = saved->x;
+    surface->cursor_y = saved->y;
+    session->terminal_foreground = saved->foreground;
+    session->terminal_background = saved->background;
+    session->terminal_attributes = saved->attributes;
+    session->terminal_foreground_set = saved->foreground_set;
+    session->terminal_background_set = saved->background_set;
+    session->terminal_underline_color = saved->underline_color;
+    session->terminal_underline_color_set = saved->underline_color_set;
+    memcpy(session->terminal_charset_dec, saved->charset_dec,
+           sizeof(session->terminal_charset_dec));
+    session->terminal_charset_gl = saved->charset_gl;
+    session->terminal_origin_mode = saved->origin_mode;
+    session->terminal_autowrap = saved->autowrap;
+}
+
 static void terminal_save_cursor(BlitSession *session, BlitSurface *surface)
 {
     terminal_store_cursor(terminal_saved_cursor(session), session, surface);
@@ -10509,39 +10367,11 @@ static void terminal_save_cursor(BlitSession *session, BlitSurface *surface)
 
 static void terminal_restore_cursor(BlitSession *session, BlitSurface *surface)
 {
-    BlitSavedCursor *saved = terminal_saved_cursor(session);
+    /* DECRC without a DECSC goes home, in the defaults. */
+    static const BlitSavedCursor home = {.autowrap = 1};
+    const BlitSavedCursor *saved = terminal_saved_cursor(session);
 
-    if (!saved->valid) {
-        surface->cursor_x = 0;
-        surface->cursor_y = 0;
-        session->terminal_foreground = 0;
-        session->terminal_background = 0;
-        session->terminal_attributes = 0;
-        session->terminal_foreground_set = 0;
-        session->terminal_background_set = 0;
-        session->terminal_underline_color = 0;
-        session->terminal_underline_color_set = 0;
-        memset(session->terminal_charset_dec, 0,
-               sizeof(session->terminal_charset_dec));
-        session->terminal_charset_gl = 0;
-        session->terminal_origin_mode = 0;
-        session->terminal_autowrap = 1;
-    } else {
-        surface->cursor_x = saved->x;
-        surface->cursor_y = saved->y;
-        session->terminal_foreground = saved->foreground;
-        session->terminal_background = saved->background;
-        session->terminal_attributes = saved->attributes;
-        session->terminal_foreground_set = saved->foreground_set;
-        session->terminal_background_set = saved->background_set;
-        session->terminal_underline_color = saved->underline_color;
-        session->terminal_underline_color_set = saved->underline_color_set;
-        memcpy(session->terminal_charset_dec, saved->charset_dec,
-               sizeof(session->terminal_charset_dec));
-        session->terminal_charset_gl = saved->charset_gl;
-        session->terminal_origin_mode = saved->origin_mode;
-        session->terminal_autowrap = saved->autowrap;
-    }
+    terminal_apply_cursor(saved->valid ? saved : &home, session, surface);
     if (surface->cursor_x < 0) surface->cursor_x = 0;
     if (surface->cursor_y < 0) surface->cursor_y = 0;
     if (surface->cursor_x >= surface->width)
@@ -20026,7 +19856,7 @@ static int font_sizing_parse(const char *configuration, int *scale, int *pixels)
             if (seen & 2u) return -3;
             seen |= 2u;
             number = strtod(value, &end);
-            while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+            end = (char *)json_space(end);
             if (end == value || *end || !(number >= BLIT_FONT_SIZE_MIN_PX &&
                 number <= BLIT_FONT_SIZE_MAX_PX) || number != (int)number)
                 return -2;
@@ -20961,18 +20791,12 @@ static unsigned int subscription_mask(const char *message)
     unsigned int mask = 0;
     char list[1025];
     const char *payload = message;
-    const char *member = json_key_cursor(message, "subscriptions");
-    const char *key = "subscriptions";
+    const char *member = json_value_cursor(message, "subscriptions");
 
-    if (member == NULL) {
-        member = json_key_cursor(message, "subscribe");
-        key = "subscribe";
-    }
+    if (member == NULL)
+        member = json_value_cursor(message, "subscribe");
     if (member != NULL) {
         const char *end;
-        member += strlen(key) + 2;
-        while (*member == ' ' || *member == '\t' || *member == '\r' ||
-               *member == '\n' || *member == ':') ++member;
         end = *member == '[' ? strchr(member, ']') : NULL;
         if (end != NULL && (size_t)(end - member) < sizeof(list)) {
             memcpy(list, member, (size_t)(end - member));
@@ -21015,14 +20839,10 @@ static void pixel_frame_reset(BlitRuntime *runtime, BlitStream *stream,
 static int pixel_placement_dimension(const char *message, const char *key,
                                      int *value)
 {
-    const char *cursor = json_key_cursor(message, key);
+    const char *cursor = json_value_cursor(message, key);
     char *end;
     long parsed;
     if (cursor == NULL) return 0;
-    cursor += strlen(key) + 2;
-    while (isspace((unsigned char)*cursor)) ++cursor;
-    if (*cursor++ != ':') return 0;
-    while (isspace((unsigned char)*cursor)) ++cursor;
     if (*cursor < '0' || *cursor > '9') return 0;
     errno = 0;
     parsed = strtol(cursor, &end, 10);
@@ -22411,20 +22231,15 @@ static const char *display_rejected_property(const char *configuration)
    is not read as 150. */
 static int json_whole_number(const char *json, const char *key, int *value)
 {
-    const char *cursor = json_key_cursor(json, key);
+    const char *cursor = json_value_cursor(json, key);
     char *end;
     long number;
     if (cursor == NULL)
         return 0;
-    cursor += strlen(key) + 2;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n') ++cursor;
-    if (*cursor++ != ':')
-        return 0;
-    while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n') ++cursor;
     if (*cursor < '0' || *cursor > '9')
         return 0;
     number = strtol(cursor, &end, 10);
-    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    end = (char *)json_space(end);
     if ((*end != ',' && *end != '}' && *end != '\0') || number > 100000)
         return 0;
     *value = (int)number;
@@ -28567,27 +28382,6 @@ static void service_kms_presentation_change(BlitRuntime *runtime, uint64_t now)
         blit_kms_ready_output_mask(runtime->kms), now);
 }
 
-static int evdev_has_rel_xy(int fd)
-{
-    unsigned long relative[2];
-    memset(relative, 0, sizeof(relative));
-    if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(relative)), relative) < 0)
-        return 0;
-    return (relative[REL_X / (sizeof(unsigned long) * 8)] &
-            (1UL << (REL_X % (sizeof(unsigned long) * 8)))) != 0 &&
-        (relative[REL_Y / (sizeof(unsigned long) * 8)] &
-         (1UL << (REL_Y % (sizeof(unsigned long) * 8)))) != 0;
-}
-
-static int evdev_has_keyboard(int fd)
-{
-    unsigned long keys[32];
-    memset(keys, 0, sizeof(keys));
-    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0)
-        return 0;
-    return input_bit(keys, KEY_A) && input_bit(keys, KEY_ENTER);
-}
-
 static int evdev_has_gamepad(int fd)
 {
     unsigned long keys[32];
@@ -28706,6 +28500,39 @@ static int native_console_accepts_event(const BlitRuntime *runtime,
     return timestamp >= runtime->console_input_since_us;
 }
 
+/* Open a node and find out all there is to know about it: the classifier's
+   probes, its identity, and a descriptor per kind. One fd per kind, because
+   each kind drains its own to exhaustion and a shared open file description
+   would let whichever read first consume the other's events; the first kind
+   takes the probe's, so an ordinary mouse or keyboard costs one open. All of
+   the device I/O of a scan, and nothing of the runtime: the opener thread
+   runs it, or the loop where there is no thread. */
+static void open_input_device(const char *path, BlitOpenedDevice *opened)
+{
+    static const unsigned masks[3] = {
+        BLIT_INPUT_KIND_KEYBOARD, BLIT_INPUT_KIND_POINTER, BLIT_INPUT_KIND_GAMEPAD
+    };
+    int probe, claimed = 0, kind;
+
+    memset(opened, 0, sizeof(*opened));
+    snprintf(opened->path, sizeof(opened->path), "%s", path);
+    opened->fd[0] = opened->fd[1] = opened->fd[2] = -1;
+    probe = evdev_open_node(path);
+    if (probe < 0)
+        return;
+    opened->opened = 1;
+    probe_input_device(probe, &opened->kinds, &opened->capabilities);
+    read_opened_device_identity(probe, opened);
+    for (kind = 0; kind < 3; ++kind) {
+        if ((opened->kinds & masks[kind]) == 0)
+            continue;
+        opened->fd[kind] = claimed ? evdev_open_node(path) : probe;
+        claimed = 1;
+    }
+    if (!claimed)
+        close(probe);
+}
+
 /* The opener thread. It does the device I/O and nothing else. */
 static void *evdev_opener(void *argument)
 {
@@ -28714,7 +28541,6 @@ static void *evdev_opener(void *argument)
     for (;;) {
         char path[128];
         BlitOpenedDevice opened;
-        int probe;
         int kind;
 
         pthread_mutex_lock(&runtime->opener_lock);
@@ -28731,34 +28557,7 @@ static void *evdev_opener(void *argument)
                 sizeof(runtime->opener_requests[0]));
         pthread_mutex_unlock(&runtime->opener_lock);
 
-        memset(&opened, 0, sizeof(opened));
-        snprintf(opened.path, sizeof(opened.path), "%s", path);
-        opened.fd[0] = opened.fd[1] = opened.fd[2] = -1;
-        probe = evdev_open_node(path);
-        if (probe >= 0) {
-            int claimed = 0;
-            opened.opened = 1;
-            probe_input_device(probe, &opened.kinds, &opened.capabilities);
-            read_opened_device_identity(probe, &opened);
-            /* One fd per kind: each kind drains its own fd to exhaustion, and
-               a shared open file description would let whichever read first
-               consume the other's events. */
-            for (kind = 0; kind < 3; ++kind) {
-                unsigned mask = kind == 0 ? BLIT_INPUT_KIND_KEYBOARD :
-                    (kind == 1 ? BLIT_INPUT_KIND_POINTER :
-                     BLIT_INPUT_KIND_GAMEPAD);
-                if ((opened.kinds & mask) == 0)
-                    continue;
-                if (!claimed) {
-                    opened.fd[kind] = probe;
-                    claimed = 1;
-                } else {
-                    opened.fd[kind] = evdev_open_node(path);
-                }
-            }
-            if (!claimed)
-                close(probe);
-        }
+        open_input_device(path, &opened);
 
         pthread_mutex_lock(&runtime->opener_lock);
         if (runtime->opener_result_count < BLIT_MAX_OPEN_QUEUE)
@@ -28843,7 +28642,11 @@ static int request_evdev_open(BlitRuntime *runtime, const char *path)
     return 1;
 }
 
-/* Open one evdev path and register it for every kind it turns out to be.
+static void adopt_opened_device(BlitRuntime *runtime,
+                                const BlitOpenedDevice *opened, int announce);
+
+/* Open one evdev path and register it for every kind it turns out to be
+ * (open_input_device, adopt_opened_device).
  *
  * This replaced three separate per-kind scans, each of which opened all 32
  * paths. A device therefore got three open() calls and three EVIOCGBIT
@@ -28851,27 +28654,14 @@ static int request_evdev_open(BlitRuntime *runtime, const char *path)
  * The live host recorded a single scan taking 3.456 seconds with the whole
  * event loop stalled behind it (issue #16), and nothing in the scan needs to
  * touch a device more than once to find out what it is.
- *
- * The probe fd becomes the fd of the first kind that matches, so an ordinary
- * mouse or keyboard costs exactly one open. A device that is two kinds at
- * once -- a keyboard with a built-in trackpad -- gets a second open rather
- * than a dup, deliberately: each kind drains its own fd to exhaustion, and a
- * shared open file description would let whichever kind read first consume
- * the other's events.
  */
 static void evdev_register_path(BlitRuntime *runtime, const char *path,
                                 int announce)
 {
-    int probe;
-    int claimed = 0;
+    BlitOpenedDevice opened;
     int mouse_wanted;
     int keyboard_wanted;
     int gamepad_wanted;
-    int is_mouse;
-    int is_keyboard;
-    int is_gamepad;
-    int discovered;
-    BlitInputDevice *device;
 
     /* The poll set stores a node path in 128 bytes and matches devices by it,
        so a path that would be truncated is refused rather than registered
@@ -28899,115 +28689,8 @@ static void evdev_register_path(BlitRuntime *runtime, const char *path,
     ++runtime->diagnostic_evdev_scan_opens;
     if (request_evdev_open(runtime, path))
         return;
-    probe = evdev_open_node(path);
-    if (probe < 0)
-        return;
-
-    /* ADR 0064: record what this probe found before deciding what to claim.
-       The table is what /v1/input/devices serves, so it has to include a node
-       that matches no kind -- the live host's remote presents a
-       consumer-control node that the old inventory called a keyboard and the
-       poll loop never read. */
-    discovered = 0;
-    device = record_input_device(runtime, path, probe, &discovered);
-    if (discovered != 0 && device != NULL) {
-        ++runtime->input_devices_revision;
-        if (announce)
-            broadcast_input_device_changed(runtime, device,
-                discovered > 0 ? "discovered" : "reconnected");
-    }
-    if (device != NULL && !device->enabled) {
-        /* A device a controller disabled is still probed -- so it stays in
-           the inventory, keeps its configuration, and can be re-enabled --
-           but it is never claimed and so never read. */
-        close(probe);
-        return;
-    }
-    /* The table's kinds are the claim decision. They come from
-       probe_input_device, which is the one classifier (ADR 0064). Asking
-       evdev_has_rel_xy/has_keyboard/has_gamepad again here would be a second
-       one, and two classifiers disagreeing is the defect the table exists to
-       remove. The predicates remain the fallback for the one case with no
-       table entry: a table that is full. */
-    is_mouse = device != NULL ? (device->kinds & BLIT_INPUT_KIND_POINTER) != 0
-                              : evdev_has_rel_xy(probe);
-    is_keyboard = device != NULL ?
-        (device->kinds & BLIT_INPUT_KIND_KEYBOARD) != 0 :
-        evdev_has_keyboard(probe);
-    is_gamepad = device != NULL ?
-        (device->kinds & BLIT_INPUT_KIND_GAMEPAD) != 0 :
-        evdev_has_gamepad(probe);
-
-    if (mouse_wanted && is_mouse) {
-        int slot = runtime->evdev_mouse_count++;
-            if (runtime->evdev_mouse_count > runtime->evdev_mouse_peak)
-                runtime->evdev_mouse_peak = runtime->evdev_mouse_count;
-        runtime->evdev_mouse_fds[slot] = probe;
-        snprintf(runtime->evdev_mouse_paths[slot], 128, "%s", path);
-        runtime->evdev_mouse_reported[slot] = 0;
-        runtime->evdev_mouse_buttons[slot] = 0;
-        evdev_touchpad_setup(runtime, slot, probe, path);
-        claimed = 1;
-        if (announce) {
-            fprintf(stderr, "blit: evdev mouse reconnected: %s fd=%d\n",
-                    path, probe);
-            broadcast_input_diagnostic(runtime, "info",
-                                       "input_device_reconnected",
-                                       "evdev-pointer", path,
-                                       runtime->evdev_mouse_count);
-        }
-    }
-    if (keyboard_wanted && is_keyboard) {
-        int fd = probe;
-        if (claimed) {
-            ++runtime->diagnostic_evdev_scan_opens;
-            fd = evdev_open_node(path);
-        }
-        if (fd >= 0) {
-            int slot = runtime->evdev_keyboard_count++;
-            if (runtime->evdev_keyboard_count > runtime->evdev_keyboard_peak)
-                runtime->evdev_keyboard_peak = runtime->evdev_keyboard_count;
-            runtime->evdev_keyboard_fds[slot] = fd;
-            snprintf(runtime->evdev_keyboard_paths[slot], 128, "%s", path);
-            runtime->evdev_keyboard_reported[slot] = 0;
-            claimed = 1;
-            evdev_sync_modifiers(runtime);
-            if (announce) {
-                fprintf(stderr, "blit: evdev keyboard reconnected: %s fd=%d\n",
-                        path, fd);
-                broadcast_input_diagnostic(runtime, "info",
-                                           "input_device_reconnected",
-                                           "evdev-keyboard", path,
-                                           runtime->evdev_keyboard_count);
-            }
-        }
-    }
-    if (gamepad_wanted && is_gamepad) {
-        int fd = probe;
-        if (claimed) {
-            ++runtime->diagnostic_evdev_scan_opens;
-            fd = evdev_open_node(path);
-        }
-        if (fd >= 0) {
-            int slot = runtime->evdev_gamepad_count++;
-            if (runtime->evdev_gamepad_count > runtime->evdev_gamepad_peak)
-                runtime->evdev_gamepad_peak = runtime->evdev_gamepad_count;
-            runtime->evdev_gamepad_fds[slot] = fd;
-            snprintf(runtime->evdev_gamepad_paths[slot], 128, "%s", path);
-            runtime->evdev_gamepad_reported[slot] = 0;
-            claimed = 1;
-            if (announce) {
-                fprintf(stderr, "blit: evdev gamepad reconnected: %s fd=%d\n",
-                        path, fd);
-                broadcast_input_diagnostic(runtime, "info",
-                                           "input_device_reconnected",
-                                           "evdev-gamepad", path,
-                                           runtime->evdev_gamepad_count);
-            }
-        }
-    }
-    if (!claimed)
-        close(probe);
+    open_input_device(path, &opened);
+    adopt_opened_device(runtime, &opened, announce);
 }
 
 

@@ -325,7 +325,7 @@ backend_independent() {
     touchpad_gate.sh|motion_trail_gate.rb|graphics_band_gate.rb|\
     kms_compose_gate.sh|gles_compose_gate.sh|glyph_view_render_gate.sh|cell_face_render_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
     kms_graphics_clip_gate.sh|kms_hotplug_cycles.rb|kms_pointer_phase_gate.rb|\
-    surface_damage_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb) return 0 ;;
+    surface_damage_gate.sh|input_record_gate.sh|dead_code_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb) return 0 ;;
     esac
     return 1
 }
@@ -627,6 +627,8 @@ suite_renderer() {
     run_gate kms_pointer_phase_gate.rb ruby "$ROOT"/tools/tests/kms_pointer_phase_gate.rb
     run_gate pointer_shake_gate.sh "$ROOT"/tools/tests/pointer_shake_gate.sh
     run_gate surface_damage_gate.sh sh "$ROOT"/tools/tests/surface_damage_gate.sh
+    run_gate input_record_gate.sh sh "$ROOT"/tools/tests/input_record_gate.sh
+    run_gate dead_code_gate.sh sh "$ROOT"/tools/tests/dead_code_gate.sh
     run_gate screenshot_overlay_gate.sh "$ROOT"/tools/tests/screenshot_overlay_gate.sh
     run_gate render_state_agreement_gate.rb ruby tools/tests/render_state_agreement_gate.rb
     run_gate pane_split_geometry_gate.rb ruby tools/tests/pane_split_geometry_gate.rb
