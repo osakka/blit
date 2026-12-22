@@ -2377,8 +2377,9 @@ static void route_graphics_json(BlitRuntime *runtime, char *body, size_t capacit
 
 /* A route is a handler, or for a GET that only reports state the function
    that writes the document. {name} stands for one segment of the path. The
-   first row that matches answers; "*" is any other method, refused in the
-   handler's own words. */
+   first row that matches answers. Two kinds of row are not routes but a
+   handler's own refusals: "*" is any other method, and {...} whatever is
+   left of the path. */
 enum { ROUTE_QUERY = 1 };   /* takes a query string; elsewhere '?' is no match */
 typedef void (*BlitRouteHandler)(int fd, BlitRuntime *runtime, BlitHttpClient *client,
                                  const char *request, const char *method, const char *path,
@@ -2441,6 +2442,11 @@ static const BlitRoute blit_routes[] = {
     {"GET", "/v1/fonts/sets", ROUTE_QUERY, route_fonts_sets, NULL},
     {"GET", "/v1/fonts/sets/{set_id}", ROUTE_QUERY, route_fonts_sets, NULL},
     {"GET", "/v1/fonts/sets/{set_id}/{name}", ROUTE_QUERY, route_fonts_sets, NULL},
+    /* Whatever else is under these two is malformed, in one fixed answer
+       (ADR 0243, ADR 0245), not an unknown route. */
+    {"GET", "/v1/fonts/sets/{...}", ROUTE_QUERY, route_fonts_sets, NULL},
+    {"*", "/v1/fonts/glyphs/rescan", 0, route_glyphs_rescan, NULL},
+    {"*", "/v1/fonts/glyphs/{...}", ROUTE_QUERY, route_glyphs, NULL},
     /* Audio */
     {"GET", "/v1/audio", 0, NULL, audio_devices_json},
     {"GET", "/v1/audio/cards", 0, NULL, audio_cards_json},
@@ -2503,6 +2509,7 @@ static int route_matches(const BlitRoute *route, const char *path)
     while (*want) {
         if (*want == '{') {
             const char *start = path;
+            if (want[1] == '.') return 1;
             while (*path && *path != '/' && !(*path == '?' && (route->flags & ROUTE_QUERY))) ++path;
             if (path == start) return 0;
             want = strchr(want, '}') + 1;

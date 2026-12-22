@@ -42,7 +42,7 @@ raise "stream messages without a schema in x-blit-stream: #{missing_types.join('
 # a route takes a query string exactly where the document gives it one.
 table = File.read(File.join(__dir__,'../../src/blit_routes.h'))[/static const BlitRoute blit_routes\[\] = \{\n(.*?)^\};/m, 1]
 raise 'blit_routes[] not found: this check is stale' unless table
-served = table.scan(/^\s*\{"([A-Z*]+)", "([^"]+)", (\w+),/).reject { |method, _, _| method == '*' }
+served = table.scan(/^\s*\{"([A-Z*]+)", "([^"]+)", (\w+),/).reject { |method, path, _| method == '*' || path.end_with?('{...}') }
 documented = paths.flat_map do |path, item|
   %w[get put post patch delete].select { |method| item[method] }.map do |method|
     operation = item[method]
