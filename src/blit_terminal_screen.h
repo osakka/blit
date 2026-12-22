@@ -31,11 +31,7 @@ static void terminal_clear_active_screen(BlitSurface *surface)
 
     for (y = 0; y < surface->height; ++y)
         blit_row_clear(&surface->rows[y], 0, surface->width);
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = surface->width;
-    surface->damage_height = surface->height;
+    mark_surface_full_damage(surface);
 }
 
 static void terminal_alignment_test(BlitSurface *surface)
@@ -52,11 +48,7 @@ static void terminal_alignment_test(BlitSurface *surface)
     surface->cursor_y = 0;
     surface->cursor_visible = 1;
     surface->cursor_style = 1;
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = surface->width;
-    surface->damage_height = surface->height;
+    mark_surface_full_damage(surface);
 }
 
 static void terminal_store_cursor(BlitSavedCursor *saved,
@@ -119,11 +111,7 @@ static void terminal_leave_alternate(BlitSession *session,
         surface->cursor_y = surface->height - 1;
     /* DECSC/DECRC save the autowrap mode, not its transient pending flag. */
     session->terminal_wrap_pending = 0;
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = surface->width;
-    surface->damage_height = surface->height;
+    mark_surface_full_damage(surface);
 }
 
 static void terminal_clear_cell(BlitSurface *surface, int x, int y)
@@ -587,11 +575,7 @@ static void terminal_scrollback_show_live(BlitSurface *surface)
     surface->scrollback_view_active = 0;
     surface->scrollback_view = 0;
     surface->cursor_visible = surface->scrollback_saved_cursor_visible;
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = surface->width;
-    surface->damage_height = surface->height;
+    mark_surface_full_damage(surface);
 }
 
 static void terminal_scrollback_show_offset(BlitSurface *surface, int view)
@@ -628,11 +612,7 @@ static void terminal_scrollback_show_offset(BlitSurface *surface, int view)
                           from->capacity < surface->width ? from->capacity : surface->width);
     }
     surface->scrollback_view = view;
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = surface->width;
-    surface->damage_height = surface->height;
+    mark_surface_full_damage(surface);
 }
 
 static void terminal_index(BlitSession *session, BlitSurface *surface)

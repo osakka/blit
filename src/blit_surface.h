@@ -573,20 +573,23 @@ static void surface_scrollback_json(const BlitSurface *surface, char *body,
     snprintf(body + used, capacity - used, "]}");
 }
 
-static void mark_surface_damage(BlitSurface *surface, int x, int y)
+static void mark_surface_area(BlitSurface *surface, int x, int y, int width, int height)
 {
     blit_damage_include(&surface->damage_valid, &surface->damage_x,
                         &surface->damage_y, &surface->damage_width,
-                        &surface->damage_height, x, y, 1, 1);
+                        &surface->damage_height, x, y, width, height);
+    surface->damage_marked += (unsigned long long)width * (unsigned long long)height;
+}
+
+static void mark_surface_damage(BlitSurface *surface, int x, int y)
+{
+    mark_surface_area(surface, x, y, 1, 1);
 }
 
 static void mark_surface_damage_width(BlitSurface *surface, int x, int y,
                                       int width)
 {
-    blit_damage_include(&surface->damage_valid, &surface->damage_x,
-                        &surface->damage_y, &surface->damage_width,
-                        &surface->damage_height, x, y,
-                        width > 0 ? width : 1, 1);
+    mark_surface_area(surface, x, y, width > 0 ? width : 1, 1);
 }
 
 static void mark_surface_full_damage(BlitSurface *surface)
@@ -596,6 +599,8 @@ static void mark_surface_full_damage(BlitSurface *surface)
     surface->damage_y = 0;
     surface->damage_width = surface->width;
     surface->damage_height = surface->height;
+    surface->damage_marked = (unsigned long long)surface->width *
+        (unsigned long long)surface->height;
 }
 
 static void mark_surface_damage_rect(BlitSurface *surface, int x, int y,
@@ -614,9 +619,26 @@ static void mark_surface_damage_rect(BlitSurface *surface, int x, int y,
     if (bottom > surface->height) bottom = surface->height;
     if (x >= right || y >= bottom)
         return;
-    blit_damage_include(&surface->damage_valid, &surface->damage_x,
-                        &surface->damage_y, &surface->damage_width,
-                        &surface->damage_height, x, y, right - x, bottom - y);
+    mark_surface_area(surface, x, y, right - x, bottom - y);
+}
+
+/* A frame drew the surface's damage: counted, and cleared. A cell marked twice
+   counts twice, so the changed cells are never understated. */
+static void consume_surface_damage(BlitRuntime *runtime, BlitSurface *surface)
+{
+    unsigned long long whole = (unsigned long long)surface->width * (unsigned long long)surface->height;
+    unsigned long long covered = (unsigned long long)surface->damage_width *
+        (unsigned long long)surface->damage_height;
+    unsigned long long changed = surface->damage_marked < covered ? surface->damage_marked : covered;
+    if (surface->damage_valid) {
+        ++runtime->diagnostic_damage_frames;
+        runtime->diagnostic_damage_cells_covered += covered;
+        runtime->diagnostic_damage_cells_changed += changed;
+        if (covered * 4 >= whole && changed * 4 < covered)
+            ++runtime->diagnostic_damage_frames_spread;
+    }
+    surface->damage_valid = 0;
+    surface->damage_marked = 0;
 }
 
 static BlitCursorDrawn cursor_drawn(const BlitSurface *surface, int x, int y,

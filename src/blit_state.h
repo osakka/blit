@@ -448,6 +448,8 @@ typedef struct {
     int damage_y;
     int damage_width;
     int damage_height;
+    /* Cells marked one by one, against the rectangle around them all (#233). */
+    unsigned long long damage_marked;
     /* The cursor in the last frame drawn; all zero when it was hidden. */
     BlitCursorDrawn cursor_presented;
     /* Descriptor snapshots acknowledge only composed graphics (ADR0177). */
@@ -1832,6 +1834,13 @@ typedef struct {
        instead of letting the loss be invisible. */
     unsigned long long diagnostic_input_keys_dropped;
     unsigned long long diagnostic_input_reports_dropped;
+    /* #233: frames of changed cells, the cells their one rectangle covered,
+       the cells that had changed, and the frames where it covered a quarter
+       of the surface for less than a quarter of that. */
+    unsigned long long diagnostic_damage_frames;
+    unsigned long long diagnostic_damage_cells_covered;
+    unsigned long long diagnostic_damage_cells_changed;
+    unsigned long long diagnostic_damage_frames_spread;
     unsigned long long diagnostic_evdev_service_budget_yields;
     uint64_t diagnostic_last_evdev_keyboard_event_us;
     char diagnostic_last_evdev_keyboard_path[128];

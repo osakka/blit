@@ -729,7 +729,7 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
                         graphics_stamp_shown(source != NULL ? source : session);
                     }
                 }
-                surface->damage_valid = 0;
+                consume_surface_damage(runtime, surface);
                 surface->cursor_presented = cursor_drawn(surface,
                     views[surface_index].cursor_x, views[surface_index].cursor_y,
                     views[surface_index].cursor_visible,

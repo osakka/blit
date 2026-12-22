@@ -3304,11 +3304,7 @@ static int resize_session_surface(BlitSession *session, BlitSurface *surface,
     terminal_reset_tabs(surface);
     session->terminal_wrap_pending = 0;
     session->terminal_cluster_active = 0;
-    surface->damage_valid = 1;
-    surface->damage_x = 0;
-    surface->damage_y = 0;
-    surface->damage_width = width;
-    surface->damage_height = height;
+    mark_surface_full_damage(surface);
     ++surface->revision;
     return 1;
 }

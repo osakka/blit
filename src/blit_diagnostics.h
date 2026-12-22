@@ -638,6 +638,8 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
         "\"pointer_session_scans\":%llu,"
         "\"input_keys_dropped\":%llu,"
         "\"input_reports_dropped\":%llu,"
+        "\"damage_frames\":%llu,\"damage_frames_spread\":%llu,"
+        "\"damage_cells_covered\":%llu,\"damage_cells_changed\":%llu,"
         "\"pointer_lock_reports\":%llu,\"pointer_lock_releases\":%llu,"
         "\"pointer_lock_engages\":%llu,\"pointer_lock_released\":{\"program\":%llu,"
         "\"desktop_view\":%llu,\"focus\":%llu,\"stall\":%llu,\"reset\":%llu,"
@@ -738,6 +740,10 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
         runtime->diagnostic_pointer_session_scans,
         runtime->diagnostic_input_keys_dropped,
         runtime->diagnostic_input_reports_dropped,
+        runtime->diagnostic_damage_frames,
+        runtime->diagnostic_damage_frames_spread,
+        runtime->diagnostic_damage_cells_covered,
+        runtime->diagnostic_damage_cells_changed,
         runtime->diagnostic_pointer_lock_reports,
         runtime->diagnostic_pointer_lock_releases,
         runtime->diagnostic_pointer_lock_engages,
