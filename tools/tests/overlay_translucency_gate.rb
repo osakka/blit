@@ -24,6 +24,7 @@ require 'uri'
 require_relative 'gate_port'
 require_relative 'gate_server'
 require_relative 'gate_bmp'
+require_relative 'gate_http'
 
 ROOT = File.expand_path('../..', __dir__)
 PORT = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19591'), 10))
@@ -43,16 +44,7 @@ HEIGHT = 160
 
 abort("overlay translucency gate: missing #{BINARY}") unless File.executable?(BINARY)
 
-def request(method, path, body = nil)
-  klass = { 'GET' => Net::HTTP::Get, 'POST' => Net::HTTP::Post,
-            'DELETE' => Net::HTTP::Delete }.fetch(method)
-  req = klass.new(BASE + path)
-  req['Content-Type'] = 'application/json'
-  req.body = JSON.generate(body) if body
-  response = Net::HTTP.start(BASE.host, BASE.port, read_timeout: 20) { |h| h.request(req) }
-  text = response.body.to_s
-  [response.code.to_i, text.empty? ? nil : (JSON.parse(text) rescue text)]
-end
+def request(method, path, body = nil) = gate_request(BASE, method, path, body)
 
 def get(path)
   code, value = request('GET', path)

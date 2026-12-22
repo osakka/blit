@@ -19,9 +19,15 @@ Dir.chdir(root) do
     # ADR 0195: every shipped text font, through the glyph stack.
     # ADR 0227: a directory in text/ is one font, of masters; it is opened
     # as one, and its rule picks the master for each size.
-    manifest.fetch('text').map { |t| File.dirname(t.fetch('file')) == 'text' ? t.fetch('file') : File.dirname(t.fetch('file')) }.uniq.each do |font|
-      raise "raster catalogue failed: #{font}" unless system(binary,
-        'assets/fonts/Blit-Terminus16.psf', "assets/fonts/#{font}", 'assets/fonts/NotoColorEmoji.ttf', input)
+    fonts = manifest.fetch('text').map { |t| File.dirname(t.fetch('file')) == 'text' ? t.fetch('file') : File.dirname(t.fetch('file')) }.uniq
+    # Two at a time, a process each (#231).
+    fonts.each_slice(2) do |pair|
+      runs = pair.map do |font|
+        [font, Process.spawn(binary, 'assets/fonts/Blit-Terminus16.psf', "assets/fonts/#{font}",
+                             'assets/fonts/NotoColorEmoji.ttf', input)]
+      end
+      failed = runs.reject { |_, pid| Process.wait2(pid).last.success? }.map(&:first)
+      raise "raster catalogue failed: #{failed.join(', ')}" unless failed.empty?
     end
   end
 end

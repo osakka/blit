@@ -313,10 +313,10 @@ wait_gate() {
 }
 
 # Gates whose result does not depend on which compositor presents: they build
-# and drive their own C probe, run the CPU path on purpose, or never open a
-# display. `renderer-gles` leaves them out; `renderer` and `all` still run them.
-# Not a coverage cut: the native pass proves them, and the compositor cannot
-# change what they assert.
+# and drive their own C probe, run the CPU path on purpose, run both paths
+# themselves, or never open a display. `renderer-gles` leaves them out;
+# `renderer` and `all` still run them. Not a coverage cut: the native pass
+# proves them, and the compositor cannot change what they assert.
 backend_independent() {
     case $1 in
     graphics_ingestion|graphics_placement_damage|pixel_frame_gate.rb|\
@@ -325,7 +325,8 @@ backend_independent() {
     touchpad_gate.sh|motion_trail_gate.rb|graphics_band_gate.rb|\
     kms_compose_gate.sh|gles_compose_gate.sh|glyph_view_render_gate.sh|cell_face_render_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
     kms_graphics_clip_gate.sh|kms_hotplug_cycles.rb|kms_pointer_phase_gate.rb|\
-    surface_damage_gate.sh|input_record_gate.sh|dead_code_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb) return 0 ;;
+    surface_damage_gate.sh|input_record_gate.sh|dead_code_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb|\
+    glyph_edge_sweep_gate.rb) return 0 ;;
     esac
     return 1
 }

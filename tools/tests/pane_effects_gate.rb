@@ -28,6 +28,7 @@ require 'uri'
 require_relative 'gate_port'
 require_relative 'gate_server'
 require_relative 'gate_bmp'
+require_relative 'gate_http'
 
 ROOT = File.expand_path('../..', __dir__)
 PORT = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19531'), 10))
@@ -45,17 +46,7 @@ TOLERANCE = GATE_BACKEND == 'gles' ? 1 : 0
 
 abort("pane effects gate: missing #{BINARY}") unless File.executable?(BINARY)
 
-def request(method, path, body = nil, revision = nil)
-  klass = { 'GET' => Net::HTTP::Get, 'PUT' => Net::HTTP::Put,
-            'POST' => Net::HTTP::Post }.fetch(method)
-  req = klass.new(BASE + path)
-  req['Content-Type'] = 'application/json'
-  req['If-Match'] = revision.to_s if revision
-  req.body = JSON.generate(body) if body
-  response = Net::HTTP.start(BASE.host, BASE.port, read_timeout: 20) { |h| h.request(req) }
-  text = response.body.to_s
-  [response.code.to_i, text.empty? ? nil : (JSON.parse(text) rescue text)]
-end
+def request(method, path, body = nil, revision = nil) = gate_request(BASE, method, path, body, revision)
 
 def get(path)
   code, value = request('GET', path)

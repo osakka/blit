@@ -29,6 +29,7 @@ require_relative 'gate_port'
 require_relative 'gate_server'
 require_relative 'gate_bmp'
 require_relative 'build_flags'
+require_relative 'gate_http'
 
 ROOT = File.expand_path('../..', __dir__)
 PORT = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19571'), 10))
@@ -53,15 +54,7 @@ def fail!(why)
   abort "GLYPH_EDGE_FAIL #{why}"
 end
 
-def request(method, path, body = nil)
-  klass = { 'GET' => Net::HTTP::Get, 'PUT' => Net::HTTP::Put, 'POST' => Net::HTTP::Post, 'DELETE' => Net::HTTP::Delete }.fetch(method)
-  req = klass.new(BASE + path)
-  req['Content-Type'] = 'application/json'
-  req.body = JSON.generate(body) if body
-  response = Net::HTTP.start(BASE.host, BASE.port, read_timeout: 20) { |h| h.request(req) }
-  text = response.body.to_s
-  [response.code.to_i, text.empty? ? nil : (JSON.parse(text) rescue text)]
-end
+def request(method, path, body = nil) = gate_request(BASE, method, path, body)
 
 Dir.chdir(ROOT)
 freetype = BuildFlags.cflags('font')

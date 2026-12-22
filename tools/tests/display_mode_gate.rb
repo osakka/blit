@@ -14,6 +14,8 @@ require_relative 'gate_env'
 require_relative 'gate_port'
 ROOT = File.expand_path('../..', __dir__)
 BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server'))
+# Longer than any step taken inside a trial, on a busy host too.
+TRIAL_MS = 6000
 PORT = gate_port(ENV.fetch('BLIT_DISPLAY_MODE_PORT', '19531'))
 BASE = URI("http://127.0.0.1:#{PORT}")
 def check(ok, why) = (abort("DISPLAY_MODE_FAIL #{why}") unless ok)
@@ -58,7 +60,7 @@ Dir.mktmpdir('blit-display-mode') do |root|
           'BLIT_GLES_PLATFORM' => 'surfaceless', 'BLIT_DRM_DEVICE' => device,
           'BLIT_DRM_MOCK_STATE' => state, 'BLIT_DRM_MOCK_TRACE' => trace, 'LD_PRELOAD' => mock,
           'BLIT_DRM_MOCK_MODES' => '256x160@60,256x160@75,240x144@60',
-          'BLIT_DRM_MOCK_FAIL_MODE' => '240x144', 'BLIT_DISPLAY_MODE_TRIAL_MS' => '12000',
+          'BLIT_DRM_MOCK_FAIL_MODE' => '240x144', 'BLIT_DISPLAY_MODE_TRIAL_MS' => TRIAL_MS.to_s,
           'BLIT_AUTH_TOKEN' => 'mode-test', 'BLIT_LOGIN_AUTOSTART' => '0', 'BLIT_PANE_LAYOUT' => '1x1',
           'BLIT_SETTINGS_PATH' => settings, 'BLIT_INPUT_ROOT' => File.join(root, 'input'),
           'BLIT_PSF_FONT' => File.join(ROOT, 'assets/fonts/Blit-Terminus16.psf') }
@@ -147,7 +149,7 @@ Dir.mktmpdir('blit-display-mode') do |root|
     code, body = patch_mode('display-93', 'keep')
     check(code == 200 && body['configuration']['mode'] == '256x160' && !body['configuration']['mode_trial'],
           "keep: #{code} #{body}")
-    sleep 13
+    sleep TRIAL_MS / 1000.0 + 1
     check(size.('display-93') == [256, 160], 'a kept mode reverted')
     await('the kept mode saved') { (JSON.parse(File.read(settings)).dig('displays', 'DP-1', 'mode') rescue nil) == '256x160' }
     results << 'keep=stays,saved'
@@ -164,7 +166,7 @@ Dir.mktmpdir('blit-display-mode') do |root|
     await('display-94 replugged') { order.call == %w[display-93 display-94] }
     check(size.('display-94') == [320, 192] && display.('display-94')['configuration']['mode'] == 'auto' &&
           !display.('display-94')['configuration']['mode_trial'], "after a replug mid-trial: #{display.('display-94')}")
-    sleep 13
+    sleep TRIAL_MS / 1000.0 + 1
     check(size.('display-94') == [320, 192], 'a reverted trial came back after the replug')
     # The kept mode's display replugged, the other zoomed with a session:
     # the kept mode comes back, the other display is untouched.

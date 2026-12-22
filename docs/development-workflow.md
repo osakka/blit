@@ -365,7 +365,6 @@ tools/build-tcc.sh
 tools/build-tcc.sh build/blit/blit-update-helper helper
 tools/build-tcc.sh build/blit/blit-compositor compositor
 BLIT_HIBR_ROOT=$hibr tools/run-gates.sh all >build/gates-all.txt
-tools/run-gates.sh renderer >build/gates-renderer.txt
 tools/run-gates.sh renderer-gles >build/gates-renderer-gles.txt
 BLIT_HIBR_ROOT=$hibr tools/release/build-release.sh $out   # signs last: see "Release signing"
 tools/release/record-gates.sh releases/X.Y.Z.yaml build/gates-*.txt

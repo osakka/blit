@@ -109,16 +109,20 @@ with_server(PORT, {}) do |base|
   end
 end
 
+# The next two only wait out the same window, so they wait side by side.
+#
 # Without the declaration, an idle server never becomes an error, however long
 # it idles. This is the assertion that keeps every other gate's fixture
 # working -- they all run a server with no session.
-with_server(PORT + 1, {}) do |base|
-  sleep(IDLE_SECONDS + 3)
-  document = health(base)
-  unless document.fetch('errors').empty?
-    failures << 'an idle server with no declared expectation reported ' \
-                "#{document.fetch('errors').inspect} after #{IDLE_SECONDS}s; " \
-                'an idle server is not a broken one'
+undeclared = Thread.new do
+  with_server(PORT + 1, {}) do |base|
+    sleep(IDLE_SECONDS + 3)
+    document = health(base)
+    unless document.fetch('errors').empty?
+      failures << 'an idle server with no declared expectation reported ' \
+                  "#{document.fetch('errors').inspect} after #{IDLE_SECONDS}s; " \
+                  'an idle server is not a broken one'
+    end
   end
 end
 
@@ -145,6 +149,7 @@ with_server(PORT + 2, { 'BLIT_EXPECT_DESKTOP' => '1' }) do |base|
                 "#{recovered.fetch('errors').inspect}"
   end
 end
+undeclared.join   # and raises what it raised
 
 unless failures.empty?
   failures.each { |failure| warn "output occupancy gate: #{failure}" }
