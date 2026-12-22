@@ -132,11 +132,11 @@ begin
   raise 'primary and join reused one surface' if primary_surface == join_surface
 
   joined = wait_for(base) do
-    code, snapshot = request(base, 'GET', "/v1/surfaces/#{join_surface}")
+    code, snapshot = request(base, 'GET', "/v1/surfaces/#{join_surface}/cells")
     raise "join snapshot failed: #{code}" unless code == 200
     surface_text(snapshot).include?('JOINED') ? snapshot : nil
   end
-  primary_snapshot = request(base, 'GET', "/v1/surfaces/#{primary_surface}").last
+  primary_snapshot = request(base, 'GET', "/v1/surfaces/#{primary_surface}/cells").last
   raise 'join viewport output leaked into primary surface' if
     surface_text(primary_snapshot).include?('JOINED')
   raise 'primary PTY output was not parsed into primary surface' unless

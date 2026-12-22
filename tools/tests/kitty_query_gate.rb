@@ -66,7 +66,7 @@ begin
   text = nil
   Timeout.timeout(10) do
     loop do
-      text = surface_text(request('GET', "/v1/surfaces/#{surface}").body)
+      text = surface_text(request('GET', "/v1/surfaces/#{surface}/cells").body)
       break if text.include?(EXPECTED)
       sleep 0.1
     end
