@@ -271,6 +271,7 @@ security policy, or compatibility rule requires a new ADR.
 - [0243 — Glyph multiplexing -- one registry, adopted protocols, published](0243-glyph-multiplexing.md)
 - [0244 — Delegated frame tokens -- paused draft, no decision](0244-delegated-frame-tokens.md)
 - [0245 — Installable glyph sets -- a root-owned store, a ledger of codepoints, per-user views](0245-installable-glyph-sets.md)
+- [0246 — One cell grid, its rows reached through a table](0246-one-cell-grid.md)
 
 ## Status
 

@@ -7,6 +7,7 @@
 #include "blit_effects.h"
 #include "blit_font.h"
 #include "blit_graphics.h"
+#include "blit_grid.h"
 #include "blit_pointer_art.h"
 
 typedef struct BlitKms BlitKms;
@@ -32,20 +33,13 @@ typedef struct {
     int cell_height;
     int columns;
     int rows;
-    const uint32_t *codepoints;
-    /* BLIT_MAX_COMBINING slots per cell, with the same grid stride as
-       codepoints. Never infer this storage pitch from current mark count. */
-    const uint32_t *combining;
-    const unsigned char *combining_count;
-    const uint32_t *foreground;
-    const uint32_t *background;
-    const uint32_t *underline_color;
-    const uint32_t *attributes;
+    /* The surface's own rows (ADR 0246), `rows` of them, at least `columns`
+       cells each; not a copy, so only good until the surface changes. */
+    const BlitRow *grid;
     /* The colours an unstyled cell is painted with, from the session's
        DT_INK/DT_FACE pair. */
     uint32_t default_foreground;
     uint32_t default_background;
-    int stride;
     int cursor_x;
     int cursor_y;
     int cursor_visible;

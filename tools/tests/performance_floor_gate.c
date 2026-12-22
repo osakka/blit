@@ -55,6 +55,7 @@ int main(void)
     int row;
 
     if (runtime == NULL || session == NULL || surface == NULL) return 2;
+    surface_grid_init(surface);
     session->pty_fd = -1;
     session->terminal_autowrap = 1;
     surface->used = 1;

@@ -1,5 +1,6 @@
 #include "../../src/blit_kms.c"
 #include "../../src/blit_graphics_scene.h"
+#include "gate_grid.h"
 #include "fixtures/drm_hotplug_mock.c"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"GRAPHICS_NATIVE_FAIL line=%d %s\n",__LINE__,#c); exit(1); } } while(0)
 static void damaged(void *owner, const BlitGraphicsStamp *s)
@@ -66,9 +67,9 @@ int main(int argc, char **argv)
     images[2].width=32;images[2].height=24;images[2].pixels=overlap;
     images[2].x=56;images[2].y=48;images[2].opaque=1;
     v.surface_id=9;v.surface_revision=1;v.display_id=kms->outputs[0].info.id;
-    v.columns=v.stride=40;v.rows=12;v.cell_width=8;v.cell_height=16;
-    v.codepoints=cells;v.foreground=cells;v.background=cells;
-    v.attributes=attributes;
+    v.columns=gate_cells.stride=40;v.rows=12;v.cell_width=8;v.cell_height=16;
+    gate_cells.codepoints=cells;gate_cells.foreground=cells;gate_cells.background=cells;
+    gate_cells.attributes=attributes;
     v.graphics=table;v.graphics_count=3;v.graphics_damage_complete=1;
     v.damage_valid=1;v.damage_width=40;v.damage_height=12;
     blit_graphics_scene_build(&old,table,3);v.graphics_signature=old.signature;

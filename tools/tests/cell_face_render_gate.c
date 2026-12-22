@@ -20,6 +20,7 @@
        bold cell's edges, as gles_compose_gate allows). */
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 
 #define W 160
 #define H 32
@@ -96,7 +97,7 @@ static void compose(const char *label, BlitKms *kms, KmsOutput *out, BlitKmsSurf
             if (d > max_diff) max_diff = d;
             /* Bold is two strikes on the CPU, each rounded, and one blend
                on the GPU: up to 2 on its edges (gles_compose_gate's rule). */
-            if (d == 2 && (view->attributes[(i / W / CH) * view->stride + (i % W) / CW] & 1)) d = 1;
+            if (d == 2 && (gate_cells.attributes[(i / W / CH) * gate_cells.stride + (i % W) / CW] & 1)) d = 1;
             if (d > 1) {
                 snprintf(what, sizeof(what), "%s: GPU differs from CPU at (%d,%d): %06x vs %06x",
                          label, i % W, i / W, reference[i] & 0xffffff, gpu[i] & 0xffffff);
@@ -133,10 +134,10 @@ static void view_init(BlitKmsSurfaceView *view)
 {
     memset(view, 0, sizeof(*view));
     view->display_id = 7; view->surface_id = 1;
-    view->columns = COLS; view->rows = ROWS; view->stride = COLS;
+    view->columns = COLS; view->rows = ROWS; gate_cells.stride = COLS;
     view->cell_width = CW; view->cell_height = CH;
-    view->codepoints = codepoints; view->foreground = foreground;
-    view->background = background; view->attributes = attributes;
+    gate_cells.codepoints = codepoints; gate_cells.foreground = foreground;
+    gate_cells.background = background; gate_cells.attributes = attributes;
     view->default_foreground = 0xd0d0d0; view->default_background = 0x101820;
 }
 

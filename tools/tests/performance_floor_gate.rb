@@ -21,7 +21,7 @@ require_relative 'build_flags'
 require_relative 'gate_port'
 require_relative 'gate_server'
 
-SCROLL_RATIO_FLOOR = 0.005
+SCROLL_RATIO_FLOOR = 0.3
 IDLE_WAKES_CEILING = 130
 
 ROOT = File.expand_path('../..', __dir__)

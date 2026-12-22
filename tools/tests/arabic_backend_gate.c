@@ -7,6 +7,7 @@
    ink leaves its row. */
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 
 #define W 704
 #define H 512
@@ -148,10 +149,10 @@ int main(int argc,char **argv)
         font->raster_ink_left=font->raster_ink_right=font->raster_ink_top=font->raster_ink_bottom=0;
 #endif
         ox=oy=8;
-        memset(&view,0,sizeof(view)); view.columns=COLS; view.rows=ROWS; view.stride=COLS;
+        memset(&view,0,sizeof(view)); view.columns=COLS; view.rows=ROWS; gate_cells.stride=COLS;
         view.cell_width=cw; view.cell_height=ch; view.origin_x=ox; view.origin_y=oy;
-        view.codepoints=&cps[0][0]; view.combining=&marks[0][0][0]; view.combining_count=&counts[0][0];
-        view.foreground=view.background=colours; view.attributes=attributes;
+        gate_cells.codepoints=&cps[0][0]; gate_cells.combining=&marks[0][0][0]; gate_cells.combining_count=&counts[0][0];
+        gate_cells.foreground=gate_cells.background=colours; gate_cells.attributes=attributes;
         view.default_foreground=0xabcdef; view.default_background=0x123456;
         memset(cps,0,sizeof(cps)); memset(counts,0,sizeof(counts)); memset(marks,0,sizeof(marks));
         cursor_visible=wallpaper_active=0;

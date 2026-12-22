@@ -25,70 +25,70 @@ static int pty_edges(BlitRuntime *runtime, BlitSession *session, BlitSurface *su
     unsigned row = BLIT_EMOJI_SEQUENCE_COUNT;
     reset_pty(session, surface, 1); surface->cursor_x = 15;
     feed(runtime, session, surface, "1\xef\xb8\x8f\xe2\x83\xa3X");
-    CHECK(!surface->codepoints[0][15] && surface->codepoints[1][0] == '1');
-    CHECK(surface->combining_count[1][0] == 2 && surface->codepoints[1][2] == 'X');
+    CHECK(!surface->rows[0].cells[15].codepoint && surface->rows[1].cells[0].codepoint == '1');
+    CHECK(surface->rows[1].cells[0].combining_count == 2 && surface->rows[1].cells[2].codepoint == 'X');
     reset_pty(session, surface, 1); surface->cursor_x = 15; surface->cursor_y = 3;
     feed(runtime, session, surface, "1\xef\xb8\x8f\xe2\x83\xa3");
-    CHECK(surface->codepoints[3][0] == '1' && surface->combining_count[3][0] == 2 && !surface->codepoints[2][15]);
+    CHECK(surface->rows[3].cells[0].codepoint == '1' && surface->rows[3].cells[0].combining_count == 2 && !surface->rows[2].cells[15].codepoint);
     reset_pty(session, surface, 1); surface->cursor_x = 15; session->terminal_autowrap = 0;
     feed(runtime, session, surface, "1\xef\xb8\x8f\xe2\x83\xa3");
-    CHECK(surface->combining_count[0][15] == 2 && !(surface->attributes[0][15] & BLIT_ATTR_WIDE));
+    CHECK(surface->rows[0].cells[15].combining_count == 2 && !(surface->rows[0].cells[15].attributes & BLIT_ATTR_WIDE));
     reset_pty(session, surface, 1); surface->width = 1; surface->right_margin = 0;
     feed(runtime, session, surface, "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb");
-    CHECK(surface->cursor_y == 0 && surface->combining_count[0][0] == 2 && !(surface->attributes[0][0] & BLIT_ATTR_WIDE));
+    CHECK(surface->cursor_y == 0 && surface->rows[0].cells[0].combining_count == 2 && !(surface->rows[0].cells[0].attributes & BLIT_ATTR_WIDE));
     reset_pty(session, surface, 1); surface->lrmm_enabled = 1;
     surface->left_margin = 4; surface->right_margin = 7; surface->cursor_x = 7;
     feed(runtime, session, surface, "1\xef\xb8\x8f\xe2\x83\xa3X");
-    CHECK(surface->codepoints[1][4] == '1' && surface->codepoints[1][6] == 'X');
+    CHECK(surface->rows[1].cells[4].codepoint == '1' && surface->rows[1].cells[6].codepoint == 'X');
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "abc\r\033[4h1\xef\xb8\x8f\xe2\x83\xa3");
-    CHECK(surface->codepoints[0][2] == 'a' && surface->codepoints[0][3] == 'b' && surface->codepoints[0][4] == 'c');
+    CHECK(surface->rows[0].cells[2].codepoint == 'a' && surface->rows[0].cells[3].codepoint == 'b' && surface->rows[0].cells[4].codepoint == 'c');
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb\033[2b");
-    CHECK(surface->combining_count[0][0] == 2 && surface->combining_count[0][2] == 2 && surface->combining_count[0][4] == 2 && surface->cursor_x == 6);
+    CHECK(surface->rows[0].cells[0].combining_count == 2 && surface->rows[0].cells[2].combining_count == 2 && surface->rows[0].cells[4].combining_count == 2 && surface->cursor_x == 6);
     feed(runtime, session, surface, "\033[1;2HZ");
-    CHECK(!surface->codepoints[0][0] && surface->codepoints[0][1] == 'Z' && surface->combining_count[0][0] == 0);
+    CHECK(!surface->rows[0].cells[0].codepoint && surface->rows[0].cells[1].codepoint == 'Z' && surface->rows[0].cells[0].combining_count == 0);
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\xf0\x9f\x91\xa9\033[0m\xe2\x80\x8d\xf0\x9f\x92\xbb");
-    CHECK(surface->combining_count[0][0] == 1 && surface->codepoints[0][2] == 0x1f4bb);
+    CHECK(surface->rows[0].cells[0].combining_count == 1 && surface->rows[0].cells[2].codepoint == 0x1f4bb);
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb\033[?1049hA\033[?1049l");
-    CHECK(surface->combining_count[0][0] == 2 && surface->codepoints[0][0] == 0x1f469);
+    CHECK(surface->rows[0].cells[0].combining_count == 2 && surface->rows[0].cells[0].codepoint == 0x1f469);
     feed(runtime, session, surface, "\033[2J");
-    CHECK(!surface->codepoints[0][0] && !surface->combining_count[0][0]);
+    CHECK(!surface->rows[0].cells[0].codepoint && !surface->rows[0].cells[0].combining_count);
     feed(runtime, session, surface, "\033c\033[b");
-    CHECK(!session->terminal_last_codepoint && !surface->codepoints[0][0] && session->terminal_emoji_layout);
+    CHECK(!session->terminal_last_codepoint && !surface->rows[0].cells[0].codepoint && session->terminal_emoji_layout);
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\033[1;4H\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb\033[?1049h\033[1;4H\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb");
-    surface->links[0][3] = surface->alternate_links[0][3] = 1;
-    surface->links[0][5] = surface->alternate_links[0][5] = 1;
-    surface->foreground[0][3] = surface->alternate_foreground[0][3] = 0x123456;
-    surface->background[0][3] = surface->alternate_background[0][3] = 0xabcdef;
-    surface->underline_color[0][3] = surface->alternate_underline_color[0][3] = 0x654321;
+    surface->rows[0].cells[3].link = surface->saved_rows[0].cells[3].link = 1;
+    surface->rows[0].cells[5].link = surface->saved_rows[0].cells[5].link = 1;
+    surface->rows[0].cells[3].foreground = surface->saved_rows[0].cells[3].foreground = 0x123456;
+    surface->rows[0].cells[3].background = surface->saved_rows[0].cells[3].background = 0xabcdef;
+    surface->rows[0].cells[3].underline_color = surface->saved_rows[0].cells[3].underline_color = 0x654321;
     CHECK(resize_session_surface(session, surface, 4, 4));
-    CHECK(!session->terminal_cluster_active && !surface->codepoints[0][3] &&
-        !surface->combining_count[0][3] && !surface->attributes[0][3] && !surface->links[0][3]);
-    CHECK(!surface->alternate_codepoints[0][3] && !surface->alternate_combining_count[0][3] &&
-        !surface->alternate_attributes[0][3] && !surface->alternate_links[0][3]);
-    CHECK(!surface->links[0][5] && !surface->alternate_links[0][5]);
-    CHECK(!surface->foreground[0][3] && !surface->alternate_foreground[0][3] &&
-        !surface->background[0][3] && !surface->alternate_background[0][3] &&
-        !surface->underline_color[0][3] && !surface->alternate_underline_color[0][3]);
+    CHECK(!session->terminal_cluster_active && !surface->rows[0].cells[3].codepoint &&
+        !surface->rows[0].cells[3].combining_count && !surface->rows[0].cells[3].attributes && !surface->rows[0].cells[3].link);
+    CHECK(!surface->saved_rows[0].cells[3].codepoint && !surface->saved_rows[0].cells[3].combining_count &&
+        !surface->saved_rows[0].cells[3].attributes && !surface->saved_rows[0].cells[3].link);
+    CHECK(!surface->rows[0].cells[5].link && !surface->saved_rows[0].cells[5].link);
+    CHECK(!surface->rows[0].cells[3].foreground && !surface->saved_rows[0].cells[3].foreground &&
+        !surface->rows[0].cells[3].background && !surface->saved_rows[0].cells[3].background &&
+        !surface->rows[0].cells[3].underline_color && !surface->saved_rows[0].cells[3].underline_color);
     CHECK(resize_session_surface(session, surface, 16, 4));
     feed(runtime, session, surface, "\033[?1049l");
-    CHECK(!surface->codepoints[0][3] && !surface->combining_count[0][3] && !surface->attributes[0][3]);
+    CHECK(!surface->rows[0].cells[3].codepoint && !surface->rows[0].cells[3].combining_count && !surface->rows[0].cells[3].attributes);
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\033[1;4HA\033[?1049h\033[1;4H\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb");
     CHECK(resize_session_surface(session, surface, 4, 4));
-    CHECK(!surface->codepoints[0][3] && surface->alternate_codepoints[0][3] == 'A');
+    CHECK(!surface->rows[0].cells[3].codepoint && surface->saved_rows[0].cells[3].codepoint == 'A');
     feed(runtime, session, surface, "\033[?1049l");
-    CHECK(surface->codepoints[0][3] == 'A');
+    CHECK(surface->rows[0].cells[3].codepoint == 'A');
     reset_pty(session, surface, 1);
     feed(runtime, session, surface, "\033[1;4H\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb\033[?1049h\033[1;4HA");
     CHECK(resize_session_surface(session, surface, 4, 4));
-    CHECK(surface->codepoints[0][3] == 'A' && !surface->alternate_codepoints[0][3]);
+    CHECK(surface->rows[0].cells[3].codepoint == 'A' && !surface->saved_rows[0].cells[3].codepoint);
     feed(runtime, session, surface, "\033[?1049l");
-    CHECK(!surface->codepoints[0][3]);
+    CHECK(!surface->rows[0].cells[3].codepoint);
     terminal_scrollback_release(surface);
     return 0;
 }
@@ -101,6 +101,7 @@ int main(int argc, char **argv)
     BlitSession *session = calloc(1, sizeof(*session));
     BlitSurface *surface = calloc(1, sizeof(*surface));
     CHECK(runtime && session && surface);
+    surface_grid_init(surface);
     {
         int layout = -1;
         CHECK(text_layout_from_json("{\"environment\":{\"text_layout\":\"emoji\"}}", &layout) && layout == 0);
@@ -142,16 +143,16 @@ int main(int argc, char **argv)
                 if (fragmented) for (i = 0; text[i]; ++i)
                     terminal_consume_output(runtime, session, surface, (const unsigned char *)text + i, 1);
                 else feed(runtime, session, surface, text);
-                CHECK(surface->codepoints[0][expected_x] == 'X' && surface->cursor_x == expected_x + 1);
+                CHECK(surface->rows[0].cells[expected_x].codepoint == 'X' && surface->cursor_x == expected_x + 1);
                 offset = 0;
                 for (i = 0; i < (unsigned)expected_x; ++i) {
-                    if (surface->attributes[0][i] & BLIT_ATTR_CONTINUATION) continue;
-                    CHECK(offset < n && surface->codepoints[0][i] == values[offset++]);
-                    for (j = 0; j < surface->combining_count[0][i]; ++j)
-                        CHECK(offset < n && surface->combining[0][i][j] == values[offset++]);
+                    if (surface->rows[0].cells[i].attributes & BLIT_ATTR_CONTINUATION) continue;
+                    CHECK(offset < n && surface->rows[0].cells[i].codepoint == values[offset++]);
+                    for (j = 0; j < surface->rows[0].cells[i].combining_count; ++j)
+                        CHECK(offset < n && surface->rows[0].marks[i][j] == values[offset++]);
                 }
                 CHECK(offset == n && session->terminal_utf8_pending_length == 0);
-                if (policy) CHECK(surface->combining_count[0][0] == n - 1);
+                if (policy) CHECK(surface->rows[0].cells[0].combining_count == n - 1);
             }
         }
         ++row;
@@ -163,11 +164,11 @@ int main(int argc, char **argv)
         const char *bad[] = {"null", "true", "0", "[]", "{}", "\"\"", "\"bad\""};
         BlitSurface *surface = calloc(1, sizeof(*surface));
         char json[256];
-        CHECK(surface); surface->width = 8; surface->height = 1;
+        CHECK(surface); surface_grid_init(surface); surface->width = 8; surface->height = 1;
         for (i = 0; i < sizeof(bad)/sizeof(*bad); ++i) {
             snprintf(json, sizeof(json), "{\"cells\":[{\"x\":0,\"y\":0,\"text\":\"A\"}],\"text_layout\":%s}", bad[i]);
             CHECK(apply_cell_update(surface, json, NULL) == -2);
-            CHECK(!surface->codepoints[0][0] && !surface->damage_valid);
+            CHECK(!surface->rows[0].cells[0].codepoint && !surface->damage_valid);
         }
         free(surface);
     }

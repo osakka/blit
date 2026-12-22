@@ -23,6 +23,7 @@
    mapping) it must fail: icon_transition_gate.sh checks that it does. */
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 
 #define OLD_FIRST 0x100000U
 #define OLD_LAST 0x100494U   /* the last glyph that moved */
@@ -259,11 +260,11 @@ int main(int argc, char **argv)
     if (out->gles_target == NULL) { fprintf(stderr, "ICON_TRANSITION_FAIL %s\n", error); return 1; }
     memset(&view, 0, sizeof(view));
     view.display_id = 7; view.surface_id = 1;
-    view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+    view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
     view.cell_width = CW; view.cell_height = CH;
-    view.codepoints = codepoints; view.foreground = foreground;
-    view.background = background; view.underline_color = underline;
-    view.attributes = attributes;
+    gate_cells.codepoints = codepoints; gate_cells.foreground = foreground;
+    gate_cells.background = background; gate_cells.underline_color = underline;
+    gate_cells.attributes = attributes;
     view.default_foreground = 0xd0d0d0; view.default_background = 0x101820;
     view.cursor_visible = 1; view.cursor_style = 1; view.cursor_x = 1; view.cursor_y = 4;
 

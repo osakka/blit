@@ -10,17 +10,32 @@ static unsigned cases;
 
 static void equal_cell(int x,int y,int sx,int sy)
 {
-#define EQ(field) CHECK(grid->field[y][x] == original->field[sy][sx])
-    EQ(cells); EQ(codepoints); EQ(combining_count); EQ(attributes);
-    EQ(foreground); EQ(background); EQ(underline_color); EQ(links);
-    CHECK(!memcmp(grid->combining[y][x],original->combining[sy][sx],sizeof(grid->combining[y][x])));
+    const BlitCell *got=&grid->rows[y].cells[x], *want=&original->rows[sy].cells[sx];
+#define EQ(field) CHECK(got->field == want->field)
+    EQ(codepoint); EQ(combining_count); EQ(attributes);
+    EQ(foreground); EQ(background); EQ(underline_color); EQ(link);
 #undef EQ
+    if (got->combining_count)
+        CHECK(!memcmp(blit_row_marks(&grid->rows[y],x),blit_row_marks(&original->rows[sy],sx),
+                      got->combining_count*sizeof(uint32_t)));
+}
+
+/* The oracle has cells of its own: the grid's rows are pointers. */
+static void keep_original(void)
+{
+    int y;
+    surface_grid_release(original);
+    memcpy(original,grid,sizeof(*grid));
+    memset(original->rows,0,sizeof(original->rows));
+    memset(original->saved_rows,0,sizeof(original->saved_rows));
+    surface_grid_init(original);
+    for(y=0;y<grid->height;++y) blit_row_copy(&original->rows[y],0,&grid->rows[y],0,grid->width);
 }
 
 static void seed_dimensions(int width,int height)
 {
     int x,y;
-    memset(grid,0,sizeof(*grid)); memset(session,0,sizeof(*session));
+    surface_grid_release(grid); memset(grid,0,sizeof(*grid)); surface_grid_init(grid); memset(session,0,sizeof(*session));
     grid->width=width; grid->height=height;
     grid->scroll_bottom=height-1; grid->right_margin=width-1;
     grid->cursor_x=17; grid->cursor_y=9;
@@ -28,31 +43,29 @@ static void seed_dimensions(int width,int height)
     session->pty_fd=-1;
     for(y=0;y<height;++y) for(x=0;x<width;++x) {
         unsigned n=y*width+x;
-        grid->cells[y][x]=(char)('A'+n%26); grid->codepoints[y][x]=grid->cells[y][x];
-        grid->combining_count[y][x]=n%17;
-        for(int mark=0;mark<grid->combining_count[y][x];++mark)
-            grid->combining[y][x][mark]=0x0300+mark;
-        grid->attributes[y][x]=BLIT_ATTR_UNDERLINE|(n%2?BLIT_ATTR_PROTECTED:0);
-        grid->foreground[y][x]=n+1; grid->background[y][x]=n+0x100;
-        grid->underline_color[y][x]=n+0x1000; grid->links[y][x]=1+n%7;
+        uint32_t marks[BLIT_MAX_COMBINING];
+        grid->rows[y].cells[x].codepoint='A'+n%26;
+        for(int mark=0;mark<BLIT_MAX_COMBINING;++mark) marks[mark]=0x0300+mark;
+        blit_row_set_marks(&grid->rows[y],x,marks,n%17);
+        grid->rows[y].cells[x].attributes=BLIT_ATTR_UNDERLINE|(n%2?BLIT_ATTR_PROTECTED:0);
+        grid->rows[y].cells[x].foreground=n+1; grid->rows[y].cells[x].background=n+0x100;
+        grid->rows[y].cells[x].underline_color=n+0x1000; grid->rows[y].cells[x].link=1+n%7;
     }
-    memcpy(original,grid,sizeof(*grid));
+    keep_original();
 }
 
 static void seed(void) { seed_dimensions(24,12); }
 
 static void wide(int x,int y)
 {
-    grid->codepoints[y][x]=0x1f469; grid->cells[y][x]='?';
-    grid->attributes[y][x]=BLIT_ATTR_WIDE|BLIT_ATTR_UNDERLINE;
-    grid->combining_count[y][x]=2;
-    memset(grid->combining[y][x],0,sizeof(grid->combining[y][x]));
-    grid->combining[y][x][0]=0x200d; grid->combining[y][x][1]=0x1f4bb;
+    grid->rows[y].cells[x].codepoint=0x1f469;
+    grid->rows[y].cells[x].attributes=BLIT_ATTR_WIDE|BLIT_ATTR_UNDERLINE;
+    blit_row_set_marks(&grid->rows[y],x,(const uint32_t[]){0x200d,0x1f4bb},2);
     terminal_clear_cell(grid,x+1,y);
-    grid->attributes[y][x+1]=BLIT_ATTR_CONTINUATION;
-    grid->links[y][x+1]=grid->links[y][x];
+    grid->rows[y].cells[x+1].attributes=BLIT_ATTR_CONTINUATION;
+    grid->rows[y].cells[x+1].link=grid->rows[y].cells[x].link;
     grid->damage_valid=0;
-    memcpy(original,grid,sizeof(*grid));
+    keep_original();
 }
 
 int main(void)
@@ -112,23 +125,23 @@ int main(void)
     /* Cut source owners/tails cannot form a glyph with destination neighbours. */
     seed(); wide(2,2);
     terminal_copy_rectangle(session,grid,(int[]){3,4,3,5,1,6,9,1},8);
-    CHECK(grid->codepoints[5][8]==0&&grid->attributes[5][8]==0);
+    CHECK(grid->rows[5].cells[8].codepoint==0&&grid->rows[5].cells[8].attributes==0);
     equal_cell(9,5,4,2); ++cases;
     seed(); wide(2,2);
     terminal_copy_rectangle(session,grid,(int[]){3,3,3,3,1,6,9,1},8);
-    CHECK(grid->codepoints[5][8]==0&&grid->attributes[5][8]==0); ++cases;
+    CHECK(grid->rows[5].cells[8].codepoint==0&&grid->rows[5].cells[8].attributes==0); ++cases;
     /* Destination clipping truncates a wide owner too. */
     seed(); wide(2,2);
     terminal_copy_rectangle(session,grid,(int[]){3,3,3,4,1,6,24,1},8);
-    CHECK(grid->codepoints[5][23]==0&&grid->attributes[5][23]==0); ++cases;
+    CHECK(grid->rows[5].cells[23].codepoint==0&&grid->rows[5].cells[23].attributes==0); ++cases;
     /* Boundary cleanup includes damage on the old owner outside the target. */
     seed(); wide(8,5);
     terminal_copy_rectangle(session,grid,(int[]){1,1,1,1,1,6,10,1},8);
-    CHECK(grid->codepoints[5][8]==0&&grid->damage_x<=8);
+    CHECK(grid->rows[5].cells[8].codepoint==0&&grid->damage_x<=8);
     equal_cell(9,5,0,0); ++cases;
     seed(); wide(8,5);
     terminal_copy_rectangle(session,grid,(int[]){1,1,1,1,1,6,9,1},8);
-    CHECK(grid->codepoints[5][9]==0&&grid->damage_x+grid->damage_width>9); ++cases;
+    CHECK(grid->rows[5].cells[9].codepoint==0&&grid->damage_x+grid->damage_width>9); ++cases;
     /* Defaults, high coordinates, origin/margins and inverted rectangles. */
     seed(); terminal_copy_rectangle(session,grid,NULL,0);
     CHECK(!grid->damage_valid); ++cases;

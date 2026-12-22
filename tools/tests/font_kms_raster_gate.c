@@ -1,5 +1,6 @@
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 #include "emoji_samples.h"
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #test); return 1; } } while (0)
@@ -18,12 +19,12 @@ static int attachment_layout_gate(BlitFont *font, KmsOutput *output,
     BlitKmsSurfaceView view;
     KmsOutput reference = *output;
     memset(&view, 0, sizeof(view));
-    view.columns = 4; view.rows = 2; view.stride = 6;
+    view.columns = 4; view.rows = 2; gate_cells.stride = 6;
     view.origin_x = 8; view.origin_y = 8;
     view.cell_width = width; view.cell_height = size;
-    view.codepoints = cp; view.foreground = fg; view.background = bg;
-    view.attributes = attr; view.combining = marks;
-    view.combining_count = counts;
+    gate_cells.codepoints = cp; gate_cells.foreground = fg; gate_cells.background = bg;
+    gate_cells.attributes = attr; gate_cells.combining = marks;
+    gate_cells.combining_count = counts;
     view.default_foreground = 0xabcdef;
     view.default_background = 0x123456;
     reference.back.map = expected;
@@ -62,12 +63,12 @@ static int cluster_view_gate(BlitFont *font, KmsOutput *output, uint32_t *pixels
             /* The cell is bold (attribute 1): it draws the bold form (ADR 0240). */
             CHECK(font->raster_cluster_get(font->raster_state, &key, 1, 0, NULL, &glyph));
             memset(&view, 0, sizeof(view));
-            view.columns = span; view.rows = 1; view.stride = 2;
+            view.columns = span; view.rows = 1; gate_cells.stride = 2;
             view.origin_x = view.origin_y = 8;
             view.cell_width = (size + 1) / 2; view.cell_height = size;
-            view.codepoints = cp; view.attributes = attrs;
-            view.combining = marks; view.combining_count = counts;
-            view.foreground = view.background = colours;
+            gate_cells.codepoints = cp; gate_cells.attributes = attrs;
+            gate_cells.combining = marks; gate_cells.combining_count = counts;
+            gate_cells.foreground = gate_cells.background = colours;
             view.default_foreground = 0xabcdef; view.default_background = 0x123456;
             view.cursor_visible = cursor; view.cursor_x = span - 1;
             for (x = 0; x < 160 * 96; ++x) pixels[x] = 0x123456;

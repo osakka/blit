@@ -958,18 +958,12 @@ static void draw_kms_overlays(KmsOutput *output,
 }
 
 static uint32_t view_cell_background(const BlitKmsSurfaceView *view,
-                                     int index)
+                                     int row, int column)
 {
-    uint32_t fg = view->foreground[index] ?
-        view->foreground[index] - 1 : view->default_foreground;
-    uint32_t bg = view->background[index] ?
-        view->background[index] - 1 : view->default_background;
-    if (view->attributes[index] & 8) {
-        uint32_t temporary = fg;
-        fg = bg;
-        bg = temporary;
-    }
-    return bg;
+    const BlitCell *cell = &view->grid[row].cells[column];
+    if (cell->attributes & 8)
+        return cell->foreground ? cell->foreground - 1 : view->default_foreground;
+    return cell->background ? cell->background - 1 : view->default_background;
 }
 
 /* The horizontal offset of one glyph row under a slant: `lean` at the top row,
@@ -1193,15 +1187,14 @@ static int kms_row_words(const BlitKmsSurfaceView *view, int row, KmsRowWords *r
     rw->row = row;
     rw->word_run = -1;
     for (column = 0; column < view->columns; ++column) {
-        int index = row * view->stride + column;
-        uint32_t cp = view->codepoints[index], attr = view->attributes[index];
-        unsigned count = view->combining_count ? view->combining_count[index] : 0;
+        const BlitCell *cell = &view->grid[row].cells[column];
+        uint32_t cp = cell->codepoint, attr = cell->attributes;
+        unsigned count = cell->combining_count;
         rw->cells[column] = NULL;
         rw->run_of[column] = -1;
         if (!cp || cp == ' ' || (attr & (KMS_ATTR_WIDE | KMS_ATTR_CONTINUATION))) continue;
-        if (count > BLIT_MAX_COMBINING) count = BLIT_MAX_COMBINING;
         if (blit_cell_cluster_init(&rw->clusters[column], cp,
-                                   count && view->combining ? &view->combining[index * BLIT_MAX_COMBINING] : NULL,
+                                   blit_row_marks(&view->grid[row], column),
                                    count, 1) &&
             blit_cell_word_kind(&rw->clusters[column]) != BLIT_WORD_NONE)
             rw->cells[column] = &rw->clusters[column];
@@ -1213,8 +1206,8 @@ static int kms_row_words(const BlitKmsSurfaceView *view, int row, KmsRowWords *r
         int r, c, n = rw->run_count;
         for (r = 0; r < n && rw->run_count < view->columns; ++r)
             for (c = rw->runs[r].start + 1; c < rw->runs[r].start + rw->runs[r].count; ++c)
-                if (KMS_FACE(view->attributes[row * view->stride + c]) !=
-                    KMS_FACE(view->attributes[row * view->stride + c - 1]) && rw->run_count < view->columns) {
+                if (KMS_FACE(view->grid[row].cells[c].attributes) !=
+                    KMS_FACE(view->grid[row].cells[c - 1].attributes) && rw->run_count < view->columns) {
                     int moved = rw->runs[r].start + rw->runs[r].count - c, k;
                     for (k = rw->run_count; k > r + 1; --k) rw->runs[k] = rw->runs[k - 1];
                     rw->runs[r + 1] = rw->runs[r];
@@ -1265,9 +1258,9 @@ static void draw_cell_ink(KmsOutput *output, const BlitFont *font, const BlitFon
                           const BlitKmsSurfaceView *view, KmsRowWords *rw, int row, int column,
                           int x, int y, int cw, int ch, uint32_t fg, int lean, int bold, int pen)
 {
-    int index = row * view->stride + column;
-    uint32_t cp = view->codepoints[index] ? view->codepoints[index] : ' ';
-    uint32_t attr = view->attributes[index];
+    const BlitCell *cell = &view->grid[row].cells[column];
+    uint32_t cp = cell->codepoint ? cell->codepoint : ' ';
+    uint32_t attr = cell->attributes;
     if (font && font->raster_word_get && font->raster_blend && rw &&
         kms_row_words(view, row, rw) && rw->run_of[column] >= 0) {
         int r = rw->run_of[column];
@@ -1287,8 +1280,8 @@ static void draw_cell_ink(KmsOutput *output, const BlitFont *font, const BlitFon
         }
     }
     draw_cell_glyphs(output, font, (attr & KMS_ATTR_WIDE) ? wide_font : NULL, cp,
-                     view->combining ? &view->combining[index * BLIT_MAX_COMBINING] : NULL,
-                     view->combining_count ? view->combining_count[index] : 0,
+                     blit_row_marks(&view->grid[row], column),
+                     cell->combining_count,
                      x, y, (attr & KMS_ATTR_WIDE) ? cw * 2 : cw, ch, fg, lean, bold, pen, KMS_FACE(attr));
 }
 
@@ -1588,8 +1581,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
        fill_rect for every cell; mixed backgrounds retain the exact old path. */
     for (row = first_row; row < last_row && background_uniform; ++row) {
         for (column = first_column; column < last_column; ++column) {
-            uint32_t background = view_cell_background(
-                view, row * view->stride + column);
+            uint32_t background = view_cell_background(view, row, column);
             if (!background_seen) {
                 uniform_background = background;
                 background_seen = 1;
@@ -1613,10 +1605,9 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
             int run_column = first_column;
             while (run_column < last_column) {
                 int run_end = run_column + 1;
-                uint32_t run_background = view_cell_background(
-                    view, row * view->stride + run_column);
+                uint32_t run_background = view_cell_background(view, row, run_column);
                 while (run_end < last_column &&
-                       view_cell_background(view, row * view->stride + run_end) ==
+                       view_cell_background(view, row, run_end) ==
                        run_background)
                     ++run_end;
                 if (run_background != floor_colour) {
@@ -1640,15 +1631,15 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
     output->glyph_clip_x1 = clip_x1; output->glyph_clip_y1 = clip_y1;
     for (row = ink.source_y0; row < ink.source_y1; ++row) {
         for (column = ink.source_x0; column < ink.source_x1; ++column) {
-            int index = row * view->stride + column;
-            uint32_t fg = view->foreground[index] ?
-                view->foreground[index] - 1 : view->default_foreground;
-            uint32_t bg = view->background[index] ?
-                view->background[index] - 1 : view->default_background;
-            int line_set = view->underline_color != NULL && view->underline_color[index];
-            uint32_t underline = line_set ? view->underline_color[index] - 1 : fg;
-            uint32_t cp = view->codepoints[index] ? view->codepoints[index] : ' ';
-            uint32_t attr = view->attributes[index];
+            const BlitCell *cell = &view->grid[row].cells[column];
+            uint32_t fg = cell->foreground ?
+                cell->foreground - 1 : view->default_foreground;
+            uint32_t bg = cell->background ?
+                cell->background - 1 : view->default_background;
+            int line_set = cell->underline_color != 0;
+            uint32_t underline = line_set ? cell->underline_color - 1 : fg;
+            uint32_t cp = cell->codepoint ? cell->codepoint : ' ';
+            uint32_t attr = cell->attributes;
             int glyph_width = (attr & KMS_ATTR_WIDE) ? cw * 2 : cw;
             int lean = (attr & KMS_ATTR_ITALIC) ? italic_lean : 0;
             int x = view->origin_x + column * cw;
@@ -1658,8 +1649,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
             if (attr & 2) fg = (fg & 0xfefefeU) >> 1;
             if (cp == ' ' && bg == floor_colour &&
                 !(attr & (4 | KMS_ATTR_FRAMED | KMS_ATTR_SHADOW)) &&
-                (view->combining_count == NULL ||
-                 view->combining_count[index] == 0))
+                cell->combining_count == 0)
                 continue;
             pens = blit_window_pens(fg, bg, line_set, underline);
             /* ADR 0211: the shadow is under whatever the cell holds. */
@@ -1720,19 +1710,19 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         int cursor_column = view->cursor_x < view->columns ?
             view->cursor_x : view->columns - 1;
         int cursor_cells = 1;
-        int cursor_index;
+        const BlitCell *cursor_cell;
         uint32_t cursor_attr;
         int cursor_x;
         int cursor_y = view->origin_y + view->cursor_y * ch;
         if (cursor_column < 0) cursor_column = 0;
-        cursor_index = view->cursor_y * view->stride + cursor_column;
-        cursor_attr = view->attributes[cursor_index];
+        cursor_cell = &view->grid[view->cursor_y].cells[cursor_column];
+        cursor_attr = cursor_cell->attributes;
         /* A wide character owns both of its cells, so the cursor covers the
            pair rather than half a glyph. */
         if ((cursor_attr & KMS_ATTR_CONTINUATION) && cursor_column > 0) {
             --cursor_column;
-            cursor_index = view->cursor_y * view->stride + cursor_column;
-            cursor_attr = view->attributes[cursor_index];
+            cursor_cell = &view->grid[view->cursor_y].cells[cursor_column];
+            cursor_attr = cursor_cell->attributes;
         }
         if (cursor_attr & KMS_ATTR_WIDE) cursor_cells = 2;
         if (cursor_column >= last_column ||
@@ -1745,8 +1735,8 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         else if (view->cursor_style == 5 || view->cursor_style == 6)
             fill_rect(output, cursor_x, cursor_y, 1, ch, KMS_WHITE);
         else {
-            uint32_t cursor_cp = view->codepoints[cursor_index];
-            uint32_t cursor_bg = view_cell_background(view, cursor_index);
+            uint32_t cursor_cp = cursor_cell->codepoint;
+            uint32_t cursor_bg = view_cell_background(view, view->cursor_y, cursor_column);
             fill_rect(output, cursor_x, cursor_y, cw * cursor_cells, ch,
                       KMS_WHITE);
             if (blit_font_has_overhang(font)) {
@@ -1764,9 +1754,9 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
                 output->glyph_clip_y1 = cursor_y + ch < clip_y1 ? cursor_y + ch : clip_y1;
                 for (sy=sources.source_y0; sy<sources.source_y1; ++sy)
                     for (sx=sources.source_x0; sx<sources.source_x1; ++sx) {
-                        int at=sy*view->stride+sx;
-                        uint32_t a=view->attributes[at];
-                        uint32_t cp=view->codepoints[at];
+                        const BlitCell *from = &view->grid[sy].cells[sx];
+                        uint32_t a=from->attributes;
+                        uint32_t cp=from->codepoint;
                         if (!cp || (a & (KMS_ATTR_CONTINUATION|KMS_ATTR_CONCEAL))) continue;
                         draw_cell_ink(output,font,wide_font,view,&row_words,sy,sx,
                             view->origin_x+sx*cw,view->origin_y+sy*ch,cw,ch,cursor_bg,
@@ -1780,8 +1770,8 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
             if (!blit_font_has_overhang(font) && cursor_cp != 0 && cursor_cp != ' ' &&
                 !(cursor_attr & KMS_ATTR_CONCEAL))
                 draw_cell_glyphs(output, font, (cursor_attr & KMS_ATTR_WIDE) ? wide_font : NULL,
-                    cursor_cp, view->combining ? &view->combining[cursor_index * BLIT_MAX_COMBINING] : NULL,
-                    view->combining_count ? view->combining_count[cursor_index] : 0,
+                    cursor_cp, blit_row_marks(&view->grid[view->cursor_y], cursor_column),
+                    cursor_cell->combining_count,
                     cursor_x, cursor_y, cw * cursor_cells, ch, cursor_bg,
                     (cursor_attr & KMS_ATTR_ITALIC) ? italic_lean : 0, (cursor_attr & 1) != 0,
                     KMS_ICON_PEN(cursor_attr), KMS_FACE(cursor_attr));
@@ -2220,11 +2210,11 @@ static int view_has_content(const BlitKmsSurfaceView *view)
 {
     int y;
     int x;
-    if (view == NULL || view->codepoints == NULL)
+    if (view == NULL || view->grid == NULL)
         return 0;
     for (y = 0; y < view->rows; ++y)
         for (x = 0; x < view->columns; ++x)
-            if (view->codepoints[y * view->stride + x] > 32)
+            if (view->grid[y].cells[x].codepoint > 32)
                 return 1;
     return 0;
 }

@@ -6,6 +6,7 @@
    Counts, not times: the frame times are printed, never judged. */
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 #define W 3840
 #define H 2160
 #define COLS (W / 11)
@@ -57,10 +58,10 @@ int main(void)
     }
     memset(&view, 0, sizeof(view));
     view.display_id = 7; view.surface_id = 1;
-    view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+    view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
     view.cell_width = 11; view.cell_height = 22;
-    view.codepoints = cp; view.foreground = fg; view.background = bg; view.attributes = at;
-    view.combining = marks; view.combining_count = counts;
+    gate_cells.codepoints = cp; gate_cells.foreground = fg; gate_cells.background = bg; gate_cells.attributes = at;
+    gate_cells.combining = marks; gate_cells.combining_count = counts;
     view.default_foreground = 0xd0d0d0; view.default_background = 0x101820;
     {
         /* set occupancy of the screen's words, as the raster's cache sees them */

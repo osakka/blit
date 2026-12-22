@@ -21,6 +21,13 @@ static int failures;
 static BlitSurface subject;
 static BlitSession owner;
 
+static void subject_clear(void)
+{
+    surface_grid_release(&subject);
+    memset(&subject, 0, sizeof(subject));
+    surface_grid_init(&subject);
+}
+
 static void utf8_fragmentation_gate(void)
 {
     static const size_t sizes[] = {1, 2, 3, 4, 127, 767, 768, 769, 4095, 65535};
@@ -28,8 +35,9 @@ static void utf8_fragmentation_gate(void)
     BlitSession *session = calloc(1, sizeof(*session));
     unsigned char bytes[131072];
     size_t length = 0, i, j;
+    int same;
     if (expected == NULL || session == NULL) exit(2);
-    memset(&subject, 0, sizeof(subject));
+    subject_clear();
     subject.width = 80; subject.height = 40; subject.scroll_bottom = 39;
     terminal_reset_tabs(&subject);
     session->terminal_autowrap = 1;
@@ -46,8 +54,13 @@ static void utf8_fragmentation_gate(void)
        entry point must agree for every tested fragmentation of those bytes. */
     terminal_consume_chunk(NULL, session, &subject, bytes, length);
     *expected = subject;
+    memset(expected->rows, 0, sizeof(expected->rows));
+    memset(expected->saved_rows, 0, sizeof(expected->saved_rows));
+    surface_grid_init(expected);
+    for (i = 0; i < 40; ++i)
+        blit_row_copy(&expected->rows[i], 0, &subject.rows[i], 0, 80);
     for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
-        memset(&subject, 0, sizeof(subject));
+        subject_clear();
         subject.width = 80; subject.height = 40; subject.scroll_bottom = 39;
         terminal_reset_tabs(&subject);
         memset(session, 0, sizeof(*session)); session->terminal_autowrap = 1;
@@ -56,12 +69,14 @@ static void utf8_fragmentation_gate(void)
             terminal_consume_output(NULL, session, &subject, bytes + j, count);
             j += count;
         }
-        if (memcmp(expected->codepoints, subject.codepoints, sizeof(subject.codepoints)) ||
-            memcmp(expected->foreground, subject.foreground, sizeof(subject.foreground)) ||
-            memcmp(expected->background, subject.background, sizeof(subject.background)) ||
-            memcmp(expected->attributes, subject.attributes, sizeof(subject.attributes)) ||
-            memcmp(expected->combining, subject.combining, sizeof(subject.combining)) ||
-            memcmp(expected->combining_count, subject.combining_count, sizeof(subject.combining_count)) ||
+        for (j = 0, same = 1; same && j < 40 * 80; ++j) {
+            const BlitRow *want = &expected->rows[j / 80], *got = &subject.rows[j / 80];
+            unsigned marks = want->cells[j % 80].combining_count;
+            same = memcmp(&want->cells[j % 80], &got->cells[j % 80], sizeof(BlitCell)) == 0 &&
+                (marks == 0 || memcmp(blit_row_marks(want, j % 80), blit_row_marks(got, j % 80),
+                                      marks * sizeof(uint32_t)) == 0);
+        }
+        if (!same ||
             expected->cursor_x != subject.cursor_x || expected->cursor_y != subject.cursor_y ||
             session->terminal_utf8_pending_length || session->terminal_escape ||
             strcmp(session->terminal_title, "fragmentation-complete")) {
@@ -70,7 +85,7 @@ static void utf8_fragmentation_gate(void)
             ++failures;
         }
     }
-    free(expected); free(session);
+    surface_grid_release(expected); free(expected); free(session);
 }
 
 static void utf8_large_pty_read_gate(void)
@@ -81,7 +96,7 @@ static void utf8_large_pty_read_gate(void)
     const char tail[] = "\033[31;70HEND";
     int fds[2];
     if (runtime == NULL || pipe(fds) != 0) exit(2);
-    memset(&subject, 0, sizeof(subject));
+    subject_clear();
     subject.used = 1; subject.id = 1; subject.owner_session_id = 1;
     subject.width = 80; subject.height = 40; subject.scroll_bottom = 39;
     runtime->surfaces[0] = &subject;
@@ -96,14 +111,14 @@ static void utf8_large_pty_read_gate(void)
     memcpy(bytes + sizeof(bytes) - sizeof(tail) + 1, tail, sizeof(tail) - 1);
     if (write(fds[1], bytes, sizeof(bytes)) != sizeof(bytes)) exit(2);
     service_session_output(runtime, fds[0]);
-    if (subject.codepoints[0][0] != 0x2580 ||
-        subject.codepoints[30][69] != 'E' ||
-        subject.codepoints[30][71] != 'D' ||
+    if (subject.rows[0].cells[0].codepoint != 0x2580 ||
+        subject.rows[30].cells[69].codepoint != 'E' ||
+        subject.rows[30].cells[71].codepoint != 'D' ||
         session->terminal_utf8_pending_length != 0 ||
         runtime->diagnostic_terminal_bytes != sizeof(bytes) + 1) {
         fprintf(stderr, "UTF8_PTY_FAIL pending prefix caused large PTY read loss: "
                 "first=%x tail=%x pending=%d bytes=%llu\n",
-                subject.codepoints[0][0], subject.codepoints[30][69],
+                subject.rows[0].cells[0].codepoint, subject.rows[30].cells[69].codepoint,
                 session->terminal_utf8_pending_length,
                 runtime->diagnostic_terminal_bytes);
         ++failures;
@@ -470,7 +485,7 @@ static void expired_batch_deadline_gate(void)
                 (unsigned long long)runtime->terminal_frame_quiet_until_us);
         ++failures;
     }
-    if (runtime->diagnostic_terminal_reads != 1 || subject.codepoints[0][0] != 'X') {
+    if (runtime->diagnostic_terminal_reads != 1 || subject.rows[0].cells[0].codepoint != 'X') {
         fprintf(stderr, "TERMINAL_BATCH_FAIL fixture did not parse its PTY chunk\n");
         ++failures;
     }
@@ -537,7 +552,7 @@ static void nonvisual_terminal_bytes_gate(void)
     const unsigned char controls[] = "\033[31m\033[?1002h\033[?1006h\033[12;19H\033]2;title-only\007";
     const unsigned char upload[] = "\033_Ga=T,f=24,s=1,v=1,i=123,m=1;AAAA";
     int i;
-    memset(&subject,0,sizeof(subject));memset(&owner,0,sizeof(owner));
+    subject_clear();memset(&owner,0,sizeof(owner));
     subject.width=80;subject.height=40;subject.scroll_bottom=39;
     subject.cursor_visible=0;
     if (terminal_consume_output(NULL,&owner,&subject,controls,sizeof(controls)-1) ||
@@ -634,6 +649,7 @@ int main(void)
     check_vblank_alignment();
     BlitRectangle rectangle;
     int direction;
+    subject_clear();
     subject.width = 80;
     subject.height = 40;
     for (direction = 0; direction < 2; ++direction) {

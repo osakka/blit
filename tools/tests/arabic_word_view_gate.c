@@ -9,6 +9,7 @@
    - the block cursor on any letter changes no pixel outside its own cell,
      and inside it shows the word's ink in the cursor's colours. */
 #include "../../src/blit_kms.c"
+#include "gate_grid.h"
 
 #define MAX_LINES 16
 #define MAX_COLS 64
@@ -22,11 +23,11 @@ static int nlines, ncols = MAX_COLS;
 static void view_init(BlitKmsSurfaceView *v, int cw, int ch)
 {
     memset(v, 0, sizeof(*v));
-    v->columns = ncols; v->rows = nlines; v->stride = ncols;
+    v->columns = ncols; v->rows = nlines; gate_cells.stride = ncols;
     v->origin_x = 4; v->origin_y = 4;
     v->cell_width = cw; v->cell_height = ch;
-    v->codepoints = cp; v->attributes = at; v->foreground = fgc; v->background = bgc;
-    v->combining = marks; v->combining_count = counts;
+    gate_cells.codepoints = cp; gate_cells.attributes = at; gate_cells.foreground = fgc; gate_cells.background = bgc;
+    gate_cells.combining = marks; gate_cells.combining_count = counts;
     v->default_foreground = FG; v->default_background = BG;
 }
 

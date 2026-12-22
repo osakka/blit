@@ -2,6 +2,7 @@
    z-band contract the SDL gate checks. It includes blit_kms.c so the real
    static function runs against an ordinary memory buffer; no DRM device. */
 #include "../../src/blit_kms.c"
+#include "gate_grid.h"
 
 #define W 160
 #define H 128
@@ -176,10 +177,10 @@ static void held_scene_pointer_gate(void)
         target->front.pitch = target->back.pitch = W * 4;
         target->front.size = target->back.size = sizeof(front_pixels);
         view.surface_id = 1; view.display_id = 93; view.surface_revision = 1;
-        view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+        view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
         view.cell_width = CW; view.cell_height = CH;
-        view.codepoints = codepoints; view.background = background;
-        view.foreground = foreground; view.attributes = attributes;
+        gate_cells.codepoints = codepoints; gate_cells.background = background;
+        gate_cells.foreground = foreground; gate_cells.attributes = attributes;
         view.default_background = 0x607080; view.damage_consumed = &consumed;
         /* A pane effect is part of the held frame (ADR 0186). */
         view.effects.value[BLIT_EFFECT_SCANLINES] = 40;
@@ -263,10 +264,10 @@ static void pointer_terminal_present_gate(void)
     target->front.pitch = target->back.pitch = W * 4;
     target->front.size = target->back.size = sizeof(front_pixels);
     view.display_id = 93; view.surface_id = 1; view.surface_revision = 1;
-    view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+    view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
     view.cell_width = CW; view.cell_height = CH;
-    view.codepoints = codepoints; view.background = background;
-    view.foreground = foreground; view.attributes = attributes;
+    gate_cells.codepoints = codepoints; gate_cells.background = background;
+    gate_cells.foreground = foreground; gate_cells.attributes = attributes;
     view.default_background = 0x102030;
     background[COLS + 2] = RED + 1;
     blit_kms_present(&kms, &view, 1, 40, 32, 1, 1, NULL, 0,
@@ -325,10 +326,10 @@ static void incremental_matches_full_gate(void)
     reference.back.map = pixels; reference.back.pitch = W * 4;
     reference.back.size = sizeof(pixels);
     view.display_id = 93; view.surface_id = 1;
-    view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+    view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
     view.cell_width = CW; view.cell_height = CH;
-    view.codepoints = codepoints; view.background = background;
-    view.foreground = foreground; view.attributes = attributes;
+    gate_cells.codepoints = codepoints; gate_cells.background = background;
+    gate_cells.foreground = foreground; gate_cells.attributes = attributes;
     view.default_background = 0x102030;
     view.graphics = image_table; view.graphics_count = GATE_IMAGES;
     for (step = 0; step < 128; ++step) {
@@ -514,11 +515,11 @@ static void draw_damage(uint32_t default_background, int damage_column,
     view.cell_height = CH;
     view.columns = COLS;
     view.rows = ROWS;
-    view.stride = COLS;
-    view.codepoints = codepoints;
-    view.foreground = foreground;
-    view.background = background;
-    view.attributes = attributes;
+    gate_cells.stride = COLS;
+    gate_cells.codepoints = codepoints;
+    gate_cells.foreground = foreground;
+    gate_cells.background = background;
+    gate_cells.attributes = attributes;
     view.default_foreground = WHITE;
     view.default_background = default_background;
     view.graphics = image_table;
@@ -550,11 +551,11 @@ static void cursor_damage_gate(void)
     view.cell_height = CH;
     view.columns = COLS;
     view.rows = ROWS;
-    view.stride = COLS;
-    view.codepoints = codepoints;
-    view.foreground = foreground;
-    view.background = background;
-    view.attributes = attributes;
+    gate_cells.stride = COLS;
+    gate_cells.codepoints = codepoints;
+    gate_cells.foreground = foreground;
+    gate_cells.background = background;
+    gate_cells.attributes = attributes;
     view.default_foreground = WHITE;
     view.default_background = face;
     view.cursor_x = 10;
@@ -665,9 +666,9 @@ static void pointer_art_present_gate(void)
     target->front.pitch=target->back.pitch=W*4;
     target->front.size=target->back.size=sizeof(front_pixels);
     view.surface_id=1;view.display_id=93;view.surface_revision=1;
-    view.columns=COLS;view.rows=ROWS;view.stride=COLS;
-    view.cell_width=CW;view.cell_height=CH;view.codepoints=codepoints;
-    view.background=background;view.foreground=foreground;view.attributes=attributes;
+    view.columns=COLS;view.rows=ROWS;gate_cells.stride=COLS;
+    view.cell_width=CW;view.cell_height=CH;gate_cells.codepoints=codepoints;
+    gate_cells.background=background;gate_cells.foreground=foreground;gate_cells.attributes=attributes;
     view.default_background=0x102030;
     for (step=0;step<48;++step) {
         int px=(step*37%(W+80))-40, py=(step*19%(H+80))-40;

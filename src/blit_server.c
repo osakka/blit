@@ -390,19 +390,6 @@ typedef struct {
     int autowrap;
 } BlitSavedCursor;
 
-typedef struct {
-    int width;
-    char *cells;
-    uint32_t *codepoints;
-    uint32_t *combining;
-    unsigned char *combining_count;
-    uint32_t *foreground;
-    uint32_t *background;
-    uint32_t *underline_color;
-    uint32_t *attributes;
-    uint16_t *links;
-} BlitScrollbackLine;
-
 /* ADR 0213: the graphics ledger. One ring of picture events -- what was
    transmitted, placed, deleted and freed, when presentation was held, and
    every blink -- kept apart from the trace so a burst of pointer events
@@ -492,24 +479,12 @@ typedef struct {
     int width;
     int height;
     char state[16];
-    char cells[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t codepoints[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t combining[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS][BLIT_MAX_COMBINING];
-    unsigned char combining_count[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t foreground[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t background[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t underline_color[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t attributes[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint16_t links[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    char alternate_cells[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_codepoints[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_combining[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS][BLIT_MAX_COMBINING];
-    unsigned char alternate_combining_count[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_foreground[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_background[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_underline_color[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint32_t alternate_attributes[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
-    uint16_t alternate_links[BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
+    /* The screen shown and the one DECSET 47/1047/1049 puts aside, both rows
+       over `storage`; which row of it is which is only in these tables.
+       Cells outside width x height are always clear. */
+    BlitRow rows[BLIT_MAX_CELL_ROWS];
+    BlitRow saved_rows[BLIT_MAX_CELL_ROWS];
+    BlitCell storage[2 * BLIT_MAX_CELL_ROWS][BLIT_MAX_CELL_COLS];
     int cursor_x;
     int cursor_y;
     int cursor_visible;
@@ -526,7 +501,7 @@ typedef struct {
     int left_margin;
     int right_margin;
     unsigned char tab_stops[BLIT_MAX_CELL_COLS];
-    BlitScrollbackLine scrollback[BLIT_MAX_SCROLLBACK_LINES];
+    BlitRow scrollback[BLIT_MAX_SCROLLBACK_LINES];
     int scrollback_count;
     int scrollback_start;
     int scrollback_view;
@@ -8268,20 +8243,20 @@ static int surface_snapshot_json(const BlitSurface *surface,
         for (x = 0; x < surface->width; ++x) {
             char text[5 + BLIT_MAX_COMBINING * 4];
             char escaped[256];
-            uint32_t codepoint = surface->codepoints[y][x];
-            unsigned combining_count = surface->combining_count[y][x];
-            uint32_t attributes = surface->attributes[y][x];
-            uint16_t link = surface->links[y][x];
+            uint32_t codepoint = surface->rows[y].cells[x].codepoint;
+            unsigned combining_count = surface->rows[y].cells[x].combining_count;
+            uint32_t attributes = surface->rows[y].cells[x].attributes;
+            uint16_t link = surface->rows[y].cells[x].link;
             int cell_width = (attributes & BLIT_ATTR_CONTINUATION) ? 0 :
                 ((attributes & BLIT_ATTR_WIDE) ? 2 : 1);
-            int styled = surface->foreground[y][x] != 0 ||
-                surface->background[y][x] != 0 ||
-                surface->underline_color[y][x] != 0 || attributes != 0;
+            int styled = surface->rows[y].cells[x].foreground != 0 ||
+                surface->rows[y].cells[x].background != 0 ||
+                surface->rows[y].cells[x].underline_color != 0 || attributes != 0;
 
             if (codepoint == 0 && combining_count == 0 && !styled && link == 0)
                 continue;
             cell_text_utf8(text, sizeof(text), codepoint,
-                           surface->combining[y][x], combining_count);
+                           blit_row_marks(&surface->rows[y], x), combining_count);
             json_escape(text, escaped, sizeof(escaped));
             if (!json_appendf(body, capacity, &used,
                 "%s{\"x\":%d,\"y\":%d,\"width\":%d,\"text\":\"%s\"",
@@ -8290,11 +8265,11 @@ static int surface_snapshot_json(const BlitSurface *surface,
             first = 0;
             if (styled) {
                 char shadow[24];
-                uint32_t foreground = surface->foreground[y][x] ?
-                    surface->foreground[y][x] - 1 :
+                uint32_t foreground = surface->rows[y].cells[x].foreground ?
+                    surface->rows[y].cells[x].foreground - 1 :
                     session_default_foreground(session);
-                uint32_t background = surface->background[y][x] ?
-                    surface->background[y][x] - 1 :
+                uint32_t background = surface->rows[y].cells[x].background ?
+                    surface->rows[y].cells[x].background - 1 :
                     session_default_background(session);
                 shadow_name(attributes, shadow, sizeof(shadow));
                 if (!json_appendf(body, capacity, &used,
@@ -8315,8 +8290,8 @@ static int surface_snapshot_json(const BlitSurface *surface,
                     attributes & BLIT_ATTR_CONCEAL ? "true" : "false",
                     framed_name(attributes), shadow,
                     blit_icon_pen_names[BLIT_ICON_PEN(attributes)],
-                    (unsigned int)(surface->underline_color[y][x] ?
-                        surface->underline_color[y][x] - 1 : 0)))
+                    (unsigned int)(surface->rows[y].cells[x].underline_color ?
+                        surface->rows[y].cells[x].underline_color - 1 : 0)))
                     return 0;
                 /* Gitea #212: the cell's face, where it is not the primary. */
                 if (BLIT_ATTR_FACE(attributes)) {
@@ -8356,22 +8331,22 @@ static void surface_summary_json(const BlitSurface *surface,
 
     for (y = 0; y < surface->height; ++y)
         for (x = 0; x < surface->width; ++x)
-            if (surface->codepoints[y][x] != 0)
+            if (surface->rows[y].cells[x].codepoint != 0)
                 ++codepoint_cells;
     for (y = 0; y < surface->height; ++y)
         for (x = 0; x < surface->width; ++x)
-            if (surface->codepoints[y][x] >= 0x20 &&
-                surface->codepoints[y][x] != 0x7f)
+            if (surface->rows[y].cells[x].codepoint >= 0x20 &&
+                surface->rows[y].cells[x].codepoint != 0x7f)
                 ++printable_cells;
     for (y = 0; y < surface->height; ++y)
         for (x = 0; x < surface->width; ++x)
-            if (surface->codepoints[y][x] != 0 ||
-                surface->combining_count[y][x] != 0 ||
-                surface->attributes[y][x] != 0 ||
-                surface->foreground[y][x] != 0 ||
-                surface->background[y][x] != 0 ||
-                surface->underline_color[y][x] != 0 ||
-                surface->links[y][x] != 0)
+            if (surface->rows[y].cells[x].codepoint != 0 ||
+                surface->rows[y].cells[x].combining_count != 0 ||
+                surface->rows[y].cells[x].attributes != 0 ||
+                surface->rows[y].cells[x].foreground != 0 ||
+                surface->rows[y].cells[x].background != 0 ||
+                surface->rows[y].cells[x].underline_color != 0 ||
+                surface->rows[y].cells[x].link != 0)
                 ++non_empty;
     if (session != NULL)
         for (x = 0; x < session->graphics_count; ++x)
@@ -8417,21 +8392,21 @@ static void surface_scrollback_json(const BlitSurface *surface, char *body,
          ++line_index) {
         int index = (surface->scrollback_start + line_index) %
             BLIT_MAX_SCROLLBACK_LINES;
-        const BlitScrollbackLine *line = &surface->scrollback[index];
-        int last = line->width;
+        const BlitRow *line = &surface->scrollback[index];
+        int last = line->capacity;
         int column;
         char text[32768];
         char escaped[65536];
         size_t text_used = 0;
 
-        while (last > 0 && line->codepoints[last - 1] == 0) --last;
+        while (last > 0 && line->cells[last - 1].codepoint == 0) --last;
         for (column = 0; column < last && text_used + 5 < sizeof(text);
              ++column) {
             char cell_text[5 + BLIT_MAX_COMBINING * 4];
             size_t cell_length = cell_text_utf8(
-                cell_text, sizeof(cell_text), line->codepoints[column],
-                &line->combining[column * BLIT_MAX_COMBINING],
-                line->combining_count[column]);
+                cell_text, sizeof(cell_text), line->cells[column].codepoint,
+                blit_row_marks(line, column),
+                line->cells[column].combining_count);
             if (text_used + cell_length + 1 >= sizeof(text)) break;
             memcpy(text + text_used, cell_text, cell_length);
             text_used += cell_length;
@@ -8441,7 +8416,7 @@ static void surface_scrollback_json(const BlitSurface *surface, char *body,
         used += (size_t)snprintf(body + used, capacity - used,
                                  "%s{\"index\":%d,\"width\":%d,"
                                  "\"text\":\"%s\"}",
-                                 first ? "" : ",", line_index, line->width,
+                                 first ? "" : ",", line_index, line->capacity,
                                  escaped);
         first = 0;
     }
@@ -9436,36 +9411,32 @@ static int apply_cell_update(BlitSurface *surface, const char *json,
                     break;
                 terminal_clear_wide_overlap(surface, target_x, y);
                 terminal_clear_cell(surface, target_x, y);
-                surface->codepoints[y][target_x] = decoded[i];
-                surface->cells[y][target_x] = decoded[i] < 0x80 ?
-                    (char)decoded[i] : '?';
-                memcpy(surface->combining[y][target_x],
-                       &decoded_combining[i * BLIT_MAX_COMBINING],
-                       sizeof(surface->combining[y][target_x]));
-                surface->combining_count[y][target_x] =
-                    decoded_combining_counts[i];
-                surface->attributes[y][target_x] =
+                surface->rows[y].cells[target_x].codepoint = decoded[i];
+                blit_row_set_marks(&surface->rows[y], target_x,
+                                   &decoded_combining[i * BLIT_MAX_COMBINING],
+                                   decoded_combining_counts[i]);
+                surface->rows[y].cells[target_x].attributes =
                     attributes | (width == 2 ? BLIT_ATTR_WIDE : 0);
                 if (style_seen) {
                     if (foreground_set)
-                        surface->foreground[y][target_x] = foreground + 1;
+                        surface->rows[y].cells[target_x].foreground = foreground + 1;
                     if (background_set)
-                        surface->background[y][target_x] = background + 1;
+                        surface->rows[y].cells[target_x].background = background + 1;
                     if (underline_color_set)
-                        surface->underline_color[y][target_x] = underline_color + 1;
+                        surface->rows[y].cells[target_x].underline_color = underline_color + 1;
                 }
                 if (width == 2) {
                     terminal_clear_wide_overlap(surface, target_x + 1, y);
                     terminal_clear_cell(surface, target_x + 1, y);
-                    surface->attributes[y][target_x + 1] =
+                    surface->rows[y].cells[target_x + 1].attributes =
                         BLIT_ATTR_CONTINUATION;
                     if (style_seen) {
                         if (foreground_set)
-                            surface->foreground[y][target_x + 1] = foreground + 1;
+                            surface->rows[y].cells[target_x + 1].foreground = foreground + 1;
                         if (background_set)
-                            surface->background[y][target_x + 1] = background + 1;
+                            surface->rows[y].cells[target_x + 1].background = background + 1;
                         if (underline_color_set)
-                            surface->underline_color[y][target_x + 1] =
+                            surface->rows[y].cells[target_x + 1].underline_color =
                                 underline_color + 1;
                     }
                 }
@@ -9541,17 +9512,33 @@ static int terminal_defaults_from_update(const char *json,
     return 1;
 }
 
+/* Both screens' row tables over a new surface's cells. */
+static void surface_grid_init(BlitSurface *surface)
+{
+    int y;
+    for (y = 0; y < BLIT_MAX_CELL_ROWS; ++y) {
+        surface->rows[y].cells = surface->storage[y];
+        surface->saved_rows[y].cells = surface->storage[BLIT_MAX_CELL_ROWS + y];
+        surface->rows[y].capacity = surface->saved_rows[y].capacity = BLIT_MAX_CELL_COLS;
+    }
+}
+
+static void surface_grid_release(BlitSurface *surface)
+{
+    int y;
+    for (y = 0; y < BLIT_MAX_CELL_ROWS; ++y) {
+        free(surface->rows[y].marks);
+        free(surface->saved_rows[y].marks);
+        surface->rows[y].marks = surface->saved_rows[y].marks = NULL;
+    }
+}
+
 static void terminal_clear_active_screen(BlitSurface *surface)
 {
-    memset(surface->cells, 0, sizeof(surface->cells));
-    memset(surface->codepoints, 0, sizeof(surface->codepoints));
-    memset(surface->combining, 0, sizeof(surface->combining));
-    memset(surface->combining_count, 0, sizeof(surface->combining_count));
-    memset(surface->foreground, 0, sizeof(surface->foreground));
-    memset(surface->background, 0, sizeof(surface->background));
-    memset(surface->underline_color, 0, sizeof(surface->underline_color));
-    memset(surface->attributes, 0, sizeof(surface->attributes));
-    memset(surface->links, 0, sizeof(surface->links));
+    int y;
+
+    for (y = 0; y < surface->height; ++y)
+        blit_row_clear(&surface->rows[y], 0, surface->width);
     surface->damage_valid = 1;
     surface->damage_x = 0;
     surface->damage_y = 0;
@@ -9566,12 +9553,7 @@ static void terminal_alignment_test(BlitSurface *surface)
     terminal_clear_active_screen(surface);
     for (y = 0; y < surface->height; ++y) {
         for (x = 0; x < surface->width; ++x) {
-            surface->cells[y][x] = 'E';
-            surface->codepoints[y][x] = 'E';
-            surface->foreground[y][x] = 0;
-            surface->background[y][x] = 0;
-            surface->underline_color[y][x] = 0;
-            surface->attributes[y][x] = 0;
+            surface->rows[y].cells[x].codepoint = 'E';
         }
     }
     surface->cursor_x = 0;
@@ -9590,35 +9572,13 @@ static void terminal_store_cursor(BlitSavedCursor *saved,
 static void terminal_scrollback_show_live(BlitSurface *surface);
 static void terminal_scrollback_show_offset(BlitSurface *surface, int view);
 
-static int terminal_swap_screens(BlitSurface *surface)
+static void terminal_swap_screens(BlitSurface *surface)
 {
-    unsigned char *scratch;
+    BlitRow shown[BLIT_MAX_CELL_ROWS];
 
-    /* The two screens are fixed-size canonical state.  Swapping them only
-       happens on DEC private-mode transitions, never on the render path;
-       use one heap scratch buffer instead of duplicating a second renderer
-       or relying on a large stack frame. */
-    scratch = (unsigned char *)malloc(sizeof(surface->combining));
-    if (scratch == NULL)
-        return 0;
-#define BLIT_SWAP_SCREEN_FIELD(field) do { \
-        memcpy(scratch, surface->field, sizeof(surface->field)); \
-        memcpy(surface->field, surface->alternate_##field, \
-               sizeof(surface->field)); \
-        memcpy(surface->alternate_##field, scratch, sizeof(surface->field)); \
-    } while (0)
-    BLIT_SWAP_SCREEN_FIELD(cells);
-    BLIT_SWAP_SCREEN_FIELD(codepoints);
-    BLIT_SWAP_SCREEN_FIELD(combining);
-    BLIT_SWAP_SCREEN_FIELD(combining_count);
-    BLIT_SWAP_SCREEN_FIELD(foreground);
-    BLIT_SWAP_SCREEN_FIELD(background);
-    BLIT_SWAP_SCREEN_FIELD(underline_color);
-    BLIT_SWAP_SCREEN_FIELD(attributes);
-    BLIT_SWAP_SCREEN_FIELD(links);
-#undef BLIT_SWAP_SCREEN_FIELD
-    free(scratch);
-    return 1;
+    memcpy(shown, surface->rows, sizeof(shown));
+    memcpy(surface->rows, surface->saved_rows, sizeof(shown));
+    memcpy(surface->saved_rows, shown, sizeof(shown));
 }
 
 static void terminal_enter_alternate(BlitSession *session,
@@ -9630,10 +9590,7 @@ static void terminal_enter_alternate(BlitSession *session,
     if (mode == 1049)
         terminal_store_cursor(&session->terminal_alternate_saved_cursor,
                               session, surface);
-    if (!terminal_swap_screens(surface)) {
-        fprintf(stderr, "blit: alternate-screen swap allocation failed\n");
-        return;
-    }
+    terminal_swap_screens(surface);
     session->terminal_saved_x = surface->cursor_x;
     session->terminal_saved_y = surface->cursor_y;
     session->terminal_alternate = 1;
@@ -9653,10 +9610,7 @@ static void terminal_leave_alternate(BlitSession *session,
     mode = session->terminal_alternate_mode;
     if (mode == 1047)
         terminal_clear_active_screen(surface);
-    if (!terminal_swap_screens(surface)) {
-        fprintf(stderr, "blit: alternate-screen swap allocation failed\n");
-        return;
-    }
+    terminal_swap_screens(surface);
     session->terminal_alternate = 0;
     session->terminal_alternate_mode = 0;
     session->terminal_wrap_pending = 0;
@@ -9693,27 +9647,15 @@ static void terminal_leave_alternate(BlitSession *session,
 
 static void terminal_clear_cell(BlitSurface *surface, int x, int y)
 {
-    int changed;
+    static const BlitCell blank;
+    BlitCell *cell;
     if (x < 0 || y < 0 || x >= surface->width || y >= surface->height)
         return;
-    changed = surface->cells[y][x] != 0 ||
-        surface->codepoints[y][x] != 0 ||
-        surface->combining_count[y][x] != 0 ||
-        surface->foreground[y][x] != 0 ||
-        surface->background[y][x] != 0 ||
-        surface->underline_color[y][x] != 0 ||
-        surface->attributes[y][x] != 0 || surface->links[y][x] != 0;
-    surface->cells[y][x] = 0;
-    surface->codepoints[y][x] = 0;
-    memset(surface->combining[y][x], 0, sizeof(surface->combining[y][x]));
-    surface->combining_count[y][x] = 0;
-    surface->foreground[y][x] = 0;
-    surface->background[y][x] = 0;
-    surface->underline_color[y][x] = 0;
-    surface->attributes[y][x] = 0;
-    surface->links[y][x] = 0;
-    if (changed)
-        mark_surface_damage(surface, x, y);
+    cell = &surface->rows[y].cells[x];
+    if (memcmp(cell, &blank, sizeof(blank)) == 0)
+        return;
+    *cell = blank;
+    mark_surface_damage(surface, x, y);
 }
 
 static int terminal_cell_matches(const BlitSession *session,
@@ -9728,7 +9670,7 @@ static int terminal_cell_matches(const BlitSession *session,
     if (session == NULL || surface == NULL || x < 0 || y < 0 ||
         x >= surface->width || y >= surface->height)
         return 0;
-    if (surface->attributes[y][x] & BLIT_ATTR_CONTINUATION)
+    if (surface->rows[y].cells[x].attributes & BLIT_ATTR_CONTINUATION)
         return 0;
     attributes = session->terminal_attributes |
         (cell_width == 2 ? BLIT_ATTR_WIDE : 0);
@@ -9738,27 +9680,27 @@ static int terminal_cell_matches(const BlitSession *session,
         session->terminal_background + 1 : 0;
     underline_color = session->terminal_underline_color_set ?
         session->terminal_underline_color + 1 : 0;
-    if (surface->codepoints[y][x] != codepoint ||
-        surface->foreground[y][x] != foreground ||
-        surface->background[y][x] != background ||
-        surface->underline_color[y][x] != underline_color ||
-        surface->attributes[y][x] != attributes ||
-        surface->links[y][x] != session->terminal_link ||
-        surface->combining_count[y][x] != 0)
+    if (surface->rows[y].cells[x].codepoint != codepoint ||
+        surface->rows[y].cells[x].foreground != foreground ||
+        surface->rows[y].cells[x].background != background ||
+        surface->rows[y].cells[x].underline_color != underline_color ||
+        surface->rows[y].cells[x].attributes != attributes ||
+        surface->rows[y].cells[x].link != session->terminal_link ||
+        surface->rows[y].cells[x].combining_count != 0)
         return 0;
     if (cell_width == 2) {
         if (x + 1 >= surface->width ||
-            surface->codepoints[y][x + 1] != 0 ||
-            surface->combining_count[y][x + 1] != 0 ||
-            surface->foreground[y][x + 1] != 0 ||
-            surface->background[y][x + 1] != 0 ||
-            surface->underline_color[y][x + 1] != 0 ||
-            surface->attributes[y][x + 1] != BLIT_ATTR_CONTINUATION ||
-            surface->links[y][x + 1] != session->terminal_link)
+            surface->rows[y].cells[x + 1].codepoint != 0 ||
+            surface->rows[y].cells[x + 1].combining_count != 0 ||
+            surface->rows[y].cells[x + 1].foreground != 0 ||
+            surface->rows[y].cells[x + 1].background != 0 ||
+            surface->rows[y].cells[x + 1].underline_color != 0 ||
+            surface->rows[y].cells[x + 1].attributes != BLIT_ATTR_CONTINUATION ||
+            surface->rows[y].cells[x + 1].link != session->terminal_link)
             return 0;
     } else if (x + 1 < surface->width &&
-               (surface->attributes[y][x] & BLIT_ATTR_WIDE ||
-                surface->attributes[y][x + 1] & BLIT_ATTR_CONTINUATION)) {
+               (surface->rows[y].cells[x].attributes & BLIT_ATTR_WIDE ||
+                surface->rows[y].cells[x + 1].attributes & BLIT_ATTR_CONTINUATION)) {
         return 0;
     }
     return 1;
@@ -9771,7 +9713,7 @@ static void terminal_clear_wide_overlap(BlitSurface *surface, int x, int y)
     if (surface == NULL || x < 0 || y < 0 ||
         x >= surface->width || y >= surface->height)
         return;
-    attributes = surface->attributes[y][x];
+    attributes = surface->rows[y].cells[x].attributes;
     /* Issue #72. Clearing the *other* half of a wide glyph changes a cell
        the caller is not writing and therefore is not marking damaged -- it
        marks only its own target. A cell emptied with no damage is never
@@ -9783,7 +9725,7 @@ static void terminal_clear_wide_overlap(BlitSurface *surface, int x, int y)
         mark_surface_damage(surface, x - 1, y);
     }
     if ((attributes & BLIT_ATTR_WIDE) && x + 1 < surface->width &&
-        (surface->attributes[y][x + 1] & BLIT_ATTR_CONTINUATION)) {
+        (surface->rows[y].cells[x + 1].attributes & BLIT_ATTR_CONTINUATION)) {
         terminal_clear_cell(surface, x + 1, y);
         mark_surface_damage(surface, x + 1, y);
     }
@@ -9796,13 +9738,13 @@ static void terminal_normalize_wide_row(BlitSurface *surface, int y)
     if (surface == NULL || y < 0 || y >= surface->height)
         return;
     for (x = 0; x < surface->width; ++x) {
-        uint32_t attributes = surface->attributes[y][x];
+        uint32_t attributes = surface->rows[y].cells[x].attributes;
         if ((attributes & BLIT_ATTR_CONTINUATION) &&
-            (x == 0 || !(surface->attributes[y][x - 1] & BLIT_ATTR_WIDE)))
+            (x == 0 || !(surface->rows[y].cells[x - 1].attributes & BLIT_ATTR_WIDE)))
             terminal_clear_cell(surface, x, y);
         else if ((attributes & BLIT_ATTR_WIDE) &&
                  (x + 1 >= surface->width ||
-                  !(surface->attributes[y][x + 1] & BLIT_ATTR_CONTINUATION)))
+                  !(surface->rows[y].cells[x + 1].attributes & BLIT_ATTR_CONTINUATION)))
             terminal_clear_cell(surface, x, y);
     }
 }
@@ -9905,7 +9847,7 @@ static void terminal_erase_cell(BlitSession *session, BlitSurface *surface,
        showed -- the floor, or a picture under the text -- over a cell the
        model holds opaque, until a full repaint. */
     if (session->terminal_background_set) {
-        surface->background[y][x] = session->terminal_background + 1;
+        surface->rows[y].cells[x].background = session->terminal_background + 1;
         mark_surface_damage(surface, x, y);
     }
 }
@@ -9920,85 +9862,30 @@ static void terminal_erase_span(BlitSession *session, BlitSurface *surface,
     if (from < 0) from = 0;
     if (to > surface->width - 1) to = surface->width - 1;
     for (x = from; x <= to; ++x) {
-        if (selective && (surface->attributes[y][x] & BLIT_ATTR_PROTECTED))
+        if (selective && (surface->rows[y].cells[x].attributes & BLIT_ATTR_PROTECTED))
             continue;
         terminal_erase_cell(session, surface, x, y);
     }
 }
 
-static void scrollback_line_release(BlitScrollbackLine *line)
+static void scrollback_line_release(BlitRow *line)
 {
     free(line->cells);
-    free(line->codepoints);
-    free(line->combining);
-    free(line->combining_count);
-    free(line->foreground);
-    free(line->background);
-    free(line->underline_color);
-    free(line->attributes);
-    free(line->links);
+    free(line->marks);
     memset(line, 0, sizeof(*line));
 }
 
-static int scrollback_line_prepare(BlitScrollbackLine *line, int width)
-{
-    if (line->width != width || line->cells == NULL)
-        scrollback_line_release(line);
-    if (line->cells == NULL) {
-        line->cells = (char *)calloc((size_t)width, sizeof(*line->cells));
-        line->codepoints = (uint32_t *)calloc((size_t)width,
-                                               sizeof(*line->codepoints));
-        line->combining = (uint32_t *)calloc(
-            (size_t)width * BLIT_MAX_COMBINING, sizeof(*line->combining));
-        line->combining_count = (unsigned char *)calloc(
-            (size_t)width, sizeof(*line->combining_count));
-        line->foreground = (uint32_t *)calloc((size_t)width,
-                                              sizeof(*line->foreground));
-        line->background = (uint32_t *)calloc((size_t)width,
-                                              sizeof(*line->background));
-        line->underline_color = (uint32_t *)calloc(
-            (size_t)width, sizeof(*line->underline_color));
-        line->attributes = (uint32_t *)calloc((size_t)width,
-                                              sizeof(*line->attributes));
-        line->links = (uint16_t *)calloc((size_t)width,
-                                          sizeof(*line->links));
-        if (line->cells == NULL || line->codepoints == NULL ||
-            line->combining == NULL || line->combining_count == NULL ||
-            line->foreground == NULL || line->background == NULL ||
-            line->underline_color == NULL || line->attributes == NULL ||
-            line->links == NULL) {
-            scrollback_line_release(line);
-            return 0;
-        }
-        line->width = width;
-    }
-    return 1;
-}
 
-static int scrollback_capture_row(BlitScrollbackLine *line,
-                                  const BlitSurface *surface, int row)
+static int scrollback_capture_row(BlitRow *line, const BlitSurface *surface, int row)
 {
-    if (!scrollback_line_prepare(line, surface->width))
-        return 0;
-    memcpy(line->cells, surface->cells[row],
-           (size_t)surface->width * sizeof(*line->cells));
-    memcpy(line->codepoints, surface->codepoints[row],
-           (size_t)surface->width * sizeof(*line->codepoints));
-    memcpy(line->combining, surface->combining[row],
-           (size_t)surface->width * BLIT_MAX_COMBINING *
-           sizeof(*line->combining));
-    memcpy(line->combining_count, surface->combining_count[row],
-           (size_t)surface->width * sizeof(*line->combining_count));
-    memcpy(line->foreground, surface->foreground[row],
-           (size_t)surface->width * sizeof(*line->foreground));
-    memcpy(line->background, surface->background[row],
-           (size_t)surface->width * sizeof(*line->background));
-    memcpy(line->underline_color, surface->underline_color[row],
-           (size_t)surface->width * sizeof(*line->underline_color));
-    memcpy(line->attributes, surface->attributes[row],
-           (size_t)surface->width * sizeof(*line->attributes));
-    memcpy(line->links, surface->links[row],
-           (size_t)surface->width * sizeof(*line->links));
+    if (line->capacity != surface->width) {
+        scrollback_line_release(line);
+        line->cells = (BlitCell *)malloc((size_t)surface->width * sizeof(*line->cells));
+        if (line->cells == NULL)
+            return 0;
+        line->capacity = surface->width;
+    }
+    blit_row_copy(line, 0, &surface->rows[row], 0, surface->width);
     return 1;
 }
 
@@ -10035,22 +9922,6 @@ static void terminal_scrollback_release(BlitSurface *surface)
     surface->scrollback_saved_cursor_visible = 0;
 }
 
-static void terminal_copy_cell(BlitSurface *surface, int destination,
-                               int source, int y)
-{
-    surface->cells[y][destination] = surface->cells[y][source];
-    surface->codepoints[y][destination] = surface->codepoints[y][source];
-    memcpy(surface->combining[y][destination], surface->combining[y][source],
-           sizeof(surface->combining[y][destination]));
-    surface->combining_count[y][destination] =
-        surface->combining_count[y][source];
-    surface->foreground[y][destination] = surface->foreground[y][source];
-    surface->background[y][destination] = surface->background[y][source];
-    surface->underline_color[y][destination] =
-        surface->underline_color[y][source];
-    surface->attributes[y][destination] = surface->attributes[y][source];
-    surface->links[y][destination] = surface->links[y][source];
-}
 
 /* Move one graphics placement with the text rows that own it. A placement
    created by Kitty or sixel is cursor/page anchored; an API pixel frame is a
@@ -10161,15 +10032,53 @@ static void terminal_scroll_graphics(BlitSession *session,
     if (moved) mark_surface_full_damage(surface);
 }
 
-static void terminal_copy_cells(BlitSurface *surface, int destination,
-                                int source, int from, int to);
+
 static void terminal_blank_cells(const BlitSession *session,
                                  BlitSurface *surface, int row, int from,
-                                 int to);
+                                 int to)
+{
+    BlitCell blank = {0};
+    int x;
+
+    if (session != NULL && session->terminal_background_set)
+        blank.background = session->terminal_background + 1;
+    if (from < 0) from = 0;
+    if (to > surface->width - 1) to = surface->width - 1;
+    for (x = from; x <= to; ++x)
+        surface->rows[row].cells[x] = blank;
+}
+
+/* The one row move: index and reverse index, SU, SD, IL and DL. Rows TOP to
+   BOTTOM move COUNT rows, up (negative) or down, within columns LEFT to
+   RIGHT; the rows left behind are blank in the erase colour. The whole width
+   moves by the row table, a part of it cell by cell (issue #3). */
+static void terminal_move_rows(BlitSession *session, BlitSurface *surface,
+                               int top, int bottom, int left, int right,
+                               int count)
+{
+    int distance = count < 0 ? -count : count;
+    int step, y;
+
+    if (distance == 0 || bottom < top) return;
+    if (distance > bottom - top + 1) distance = bottom - top + 1;
+    if (left <= 0 && right >= surface->width - 1) {
+        for (step = 0; step < distance; ++step)
+            blit_rows_rotate(surface->rows, top, bottom, count < 0 ? -1 : 1);
+    } else if (count < 0) {
+        for (y = top; y <= bottom - distance; ++y)
+            blit_row_copy(&surface->rows[y], left, &surface->rows[y + distance], left, right - left + 1);
+    } else {
+        for (y = bottom; y >= top + distance; --y)
+            blit_row_copy(&surface->rows[y], left, &surface->rows[y - distance], left, right - left + 1);
+    }
+    for (step = 0; step < distance; ++step)
+        terminal_blank_cells(session, surface, count < 0 ? bottom - step : top + step, left, right);
+    mark_surface_damage_rect(surface, left, top, right - left + 1, bottom - top + 1);
+    terminal_scroll_graphics(session, surface, top, bottom, left, right, count);
+}
 
 static void terminal_scroll_up(BlitSession *session, BlitSurface *surface)
 {
-    int y;
     int top = surface->scroll_top;
     int bottom = surface->scroll_bottom;
     int left = surface_line_start(surface);
@@ -10178,173 +10087,27 @@ static void terminal_scroll_up(BlitSession *session, BlitSurface *surface)
     if (surface->height < 1 || top < 0 || bottom >= surface->height ||
         top >= bottom)
         return;
-    if (left > 0 || right < surface->width - 1) {
-        for (y = top + 1; y <= bottom; ++y)
-            terminal_copy_cells(surface, y - 1, y, left, right);
-        terminal_blank_cells(session, surface, bottom, left, right);
-        mark_surface_damage_rect(surface, left, top, right - left + 1,
-                                 bottom - top + 1);
-        surface->cursor_y = bottom;
-        terminal_scroll_graphics(session, surface, top, bottom, left, right, -1);
-        return;
-    }
-    if (session != NULL && !session->terminal_alternate && top == 0 &&
+    if (left <= 0 && right >= surface->width - 1 &&
+        session != NULL && !session->terminal_alternate && top == 0 &&
         bottom == surface->height - 1)
         terminal_scrollback_push(surface, top);
-    for (y = top + 1; y <= bottom; ++y) {
-        memcpy(surface->cells[y - 1], surface->cells[y],
-               sizeof(surface->cells[y - 1]));
-        memcpy(surface->codepoints[y - 1], surface->codepoints[y],
-               sizeof(surface->codepoints[y - 1]));
-        memcpy(surface->combining[y - 1], surface->combining[y],
-               sizeof(surface->combining[y - 1]));
-        memcpy(surface->combining_count[y - 1], surface->combining_count[y],
-               sizeof(surface->combining_count[y - 1]));
-        memcpy(surface->foreground[y - 1], surface->foreground[y],
-               sizeof(surface->foreground[y - 1]));
-        memcpy(surface->background[y - 1], surface->background[y],
-               sizeof(surface->background[y - 1]));
-        memcpy(surface->underline_color[y - 1], surface->underline_color[y],
-               sizeof(surface->underline_color[y - 1]));
-        memcpy(surface->attributes[y - 1], surface->attributes[y],
-               sizeof(surface->attributes[y - 1]));
-        memcpy(surface->links[y - 1], surface->links[y],
-               sizeof(surface->links[y - 1]));
-    }
-    memset(surface->cells[bottom], 0, sizeof(surface->cells[bottom]));
-    memset(surface->codepoints[bottom], 0,
-           sizeof(surface->codepoints[bottom]));
-    memset(surface->combining[bottom], 0,
-           sizeof(surface->combining[bottom]));
-    memset(surface->combining_count[bottom], 0,
-           sizeof(surface->combining_count[bottom]));
-    memset(surface->foreground[bottom], 0,
-           sizeof(surface->foreground[bottom]));
-    memset(surface->background[bottom], 0,
-           sizeof(surface->background[bottom]));
-    memset(surface->underline_color[bottom], 0,
-           sizeof(surface->underline_color[bottom]));
-    memset(surface->attributes[bottom], 0,
-           sizeof(surface->attributes[bottom]));
-    memset(surface->links[bottom], 0, sizeof(surface->links[bottom]));
-    if (session != NULL && session->terminal_background_set)
-        terminal_blank_cells(session, surface, bottom, 0, surface->width - 1);
-    mark_surface_damage_rect(surface, 0, top, surface->width, bottom - top + 1);
+    terminal_move_rows(session, surface, top, bottom, left, right, -1);
     surface->cursor_y = bottom;
-    terminal_scroll_graphics(session, surface, top, bottom, 0,
-                             surface->width - 1, -1);
 }
 
-/* Copy one row's cells within a column range. A whole-row copy is this with
-   the range set to the full width, which is what every caller did before
-   left/right margins existed (issue #3). */
-static void terminal_copy_cells(BlitSurface *surface, int destination,
-                                int source, int from, int to)
-{
-    int x;
 
-    if (from < 0) from = 0;
-    if (to > surface->width - 1) to = surface->width - 1;
-    for (x = from; x <= to; ++x) {
-        surface->cells[destination][x] = surface->cells[source][x];
-        surface->codepoints[destination][x] = surface->codepoints[source][x];
-        memcpy(surface->combining[destination][x],
-               surface->combining[source][x],
-               sizeof(surface->combining[destination][x]));
-        surface->combining_count[destination][x] =
-            surface->combining_count[source][x];
-        surface->foreground[destination][x] = surface->foreground[source][x];
-        surface->background[destination][x] = surface->background[source][x];
-        surface->underline_color[destination][x] =
-            surface->underline_color[source][x];
-        surface->attributes[destination][x] = surface->attributes[source][x];
-        surface->links[destination][x] = surface->links[source][x];
-    }
-}
 
-static void terminal_blank_cells(const BlitSession *session,
-                                 BlitSurface *surface, int row, int from,
-                                 int to)
-{
-    int x;
-    uint32_t background = session != NULL && session->terminal_background_set ?
-        session->terminal_background + 1 : 0;
-
-    if (from < 0) from = 0;
-    if (to > surface->width - 1) to = surface->width - 1;
-    for (x = from; x <= to; ++x) {
-        surface->cells[row][x] = 0;
-        surface->codepoints[row][x] = 0;
-        memset(surface->combining[row][x], 0,
-               sizeof(surface->combining[row][x]));
-        surface->combining_count[row][x] = 0;
-        surface->foreground[row][x] = 0;
-        surface->background[row][x] = background;
-        surface->underline_color[row][x] = 0;
-        surface->attributes[row][x] = 0;
-        surface->links[row][x] = 0;
-    }
-}
-
-static void terminal_blank_row(BlitSurface *surface, int row)
-{
-    memset(surface->cells[row], 0, sizeof(surface->cells[row]));
-    memset(surface->codepoints[row], 0, sizeof(surface->codepoints[row]));
-    memset(surface->combining[row], 0, sizeof(surface->combining[row]));
-    memset(surface->combining_count[row], 0,
-           sizeof(surface->combining_count[row]));
-    memset(surface->foreground[row], 0, sizeof(surface->foreground[row]));
-    memset(surface->background[row], 0, sizeof(surface->background[row]));
-    memset(surface->underline_color[row], 0,
-           sizeof(surface->underline_color[row]));
-    memset(surface->attributes[row], 0, sizeof(surface->attributes[row]));
-    memset(surface->links[row], 0, sizeof(surface->links[row]));
-}
-
-static void terminal_scrollback_backup_live(BlitSurface *surface)
-{
-    memcpy(surface->alternate_cells, surface->cells,
-           sizeof(surface->cells));
-    memcpy(surface->alternate_codepoints, surface->codepoints,
-           sizeof(surface->codepoints));
-    memcpy(surface->alternate_combining, surface->combining,
-           sizeof(surface->combining));
-    memcpy(surface->alternate_combining_count, surface->combining_count,
-           sizeof(surface->combining_count));
-    memcpy(surface->alternate_foreground, surface->foreground,
-           sizeof(surface->foreground));
-    memcpy(surface->alternate_background, surface->background,
-           sizeof(surface->background));
-    memcpy(surface->alternate_underline_color, surface->underline_color,
-           sizeof(surface->underline_color));
-    memcpy(surface->alternate_attributes, surface->attributes,
-           sizeof(surface->attributes));
-    memcpy(surface->alternate_links, surface->links,
-           sizeof(surface->links));
-}
 
 static void terminal_scrollback_show_live(BlitSurface *surface)
 {
+    int row;
+
     if (surface == NULL || !surface->scrollback_view_active)
         return;
-    memcpy(surface->cells, surface->alternate_cells,
-           sizeof(surface->cells));
-    memcpy(surface->codepoints, surface->alternate_codepoints,
-           sizeof(surface->codepoints));
-    memcpy(surface->combining, surface->alternate_combining,
-           sizeof(surface->combining));
-    memcpy(surface->combining_count, surface->alternate_combining_count,
-           sizeof(surface->combining_count));
-    memcpy(surface->foreground, surface->alternate_foreground,
-           sizeof(surface->foreground));
-    memcpy(surface->background, surface->alternate_background,
-           sizeof(surface->background));
-    memcpy(surface->underline_color, surface->alternate_underline_color,
-           sizeof(surface->underline_color));
-    memcpy(surface->attributes, surface->alternate_attributes,
-           sizeof(surface->attributes));
-    memcpy(surface->links, surface->alternate_links,
-           sizeof(surface->links));
+    terminal_swap_screens(surface);
+    /* The view was drawn over the saved screen: it holds the live one. */
+    for (row = 0; row < surface->height; ++row)
+        blit_row_copy(&surface->saved_rows[row], 0, &surface->rows[row], 0, surface->width);
     surface->scrollback_view_active = 0;
     surface->scrollback_view = 0;
     surface->cursor_visible = surface->scrollback_saved_cursor_visible;
@@ -10369,7 +10132,7 @@ static void terminal_scrollback_show_offset(BlitSurface *surface, int view)
     if (view < 1)
         return;
     if (!surface->scrollback_view_active) {
-        terminal_scrollback_backup_live(surface);
+        terminal_swap_screens(surface);
         surface->scrollback_view_active = 1;
         surface->scrollback_saved_cursor_visible = surface->cursor_visible;
         surface->cursor_visible = 0;
@@ -10377,60 +10140,16 @@ static void terminal_scrollback_show_offset(BlitSurface *surface, int view)
     start = surface->scrollback_count - view;
     for (row = 0; row < surface->height; ++row) {
         int logical = start + row;
-        terminal_blank_row(surface, row);
-        if (logical < surface->scrollback_count) {
-            int index = (surface->scrollback_start + logical) %
-                BLIT_MAX_SCROLLBACK_LINES;
-            BlitScrollbackLine *line = &surface->scrollback[index];
-            int width = line->width < surface->width ? line->width :
-                surface->width;
-            memcpy(surface->cells[row], line->cells,
-                   (size_t)width * sizeof(*line->cells));
-            memcpy(surface->codepoints[row], line->codepoints,
-                   (size_t)width * sizeof(*line->codepoints));
-            memcpy(surface->combining[row], line->combining,
-                   (size_t)width * BLIT_MAX_COMBINING *
-                   sizeof(*line->combining));
-            memcpy(surface->combining_count[row], line->combining_count,
-                   (size_t)width * sizeof(*line->combining_count));
-            memcpy(surface->foreground[row], line->foreground,
-                   (size_t)width * sizeof(*line->foreground));
-            memcpy(surface->background[row], line->background,
-                   (size_t)width * sizeof(*line->background));
-            memcpy(surface->underline_color[row], line->underline_color,
-                   (size_t)width * sizeof(*line->underline_color));
-            memcpy(surface->attributes[row], line->attributes,
-                   (size_t)width * sizeof(*line->attributes));
-            memcpy(surface->links[row], line->links,
-                   (size_t)width * sizeof(*line->links));
-        } else if (logical - surface->scrollback_count < surface->height) {
-            int live_row = logical - surface->scrollback_count;
-            memcpy(surface->cells[row], surface->alternate_cells[live_row],
-                   sizeof(surface->cells[row]));
-            memcpy(surface->codepoints[row],
-                   surface->alternate_codepoints[live_row],
-                   sizeof(surface->codepoints[row]));
-            memcpy(surface->combining[row],
-                   surface->alternate_combining[live_row],
-                   sizeof(surface->combining[row]));
-            memcpy(surface->combining_count[row],
-                   surface->alternate_combining_count[live_row],
-                   sizeof(surface->combining_count[row]));
-            memcpy(surface->foreground[row],
-                   surface->alternate_foreground[live_row],
-                   sizeof(surface->foreground[row]));
-            memcpy(surface->background[row],
-                   surface->alternate_background[live_row],
-                   sizeof(surface->background[row]));
-            memcpy(surface->underline_color[row],
-                   surface->alternate_underline_color[live_row],
-                   sizeof(surface->underline_color[row]));
-            memcpy(surface->attributes[row],
-                   surface->alternate_attributes[live_row],
-                   sizeof(surface->attributes[row]));
-            memcpy(surface->links[row], surface->alternate_links[live_row],
-                   sizeof(surface->links[row]));
-        }
+        const BlitRow *from = NULL;
+        blit_row_clear(&surface->rows[row], 0, surface->width);
+        if (logical < surface->scrollback_count)
+            from = &surface->scrollback[(surface->scrollback_start + logical) %
+                                        BLIT_MAX_SCROLLBACK_LINES];
+        else if (logical - surface->scrollback_count < surface->height)
+            from = &surface->saved_rows[logical - surface->scrollback_count];
+        if (from != NULL)
+            blit_row_copy(&surface->rows[row], 0, from, 0,
+                          from->capacity < surface->width ? from->capacity : surface->width);
     }
     surface->scrollback_view = view;
     surface->damage_valid = 1;
@@ -10453,7 +10172,6 @@ static void terminal_index(BlitSession *session, BlitSurface *surface)
 
 static void terminal_reverse_index(BlitSession *session, BlitSurface *surface)
 {
-    int y;
     int top = surface->scroll_top;
     int bottom = surface->scroll_bottom;
     int left = surface_line_start(surface);
@@ -10463,12 +10181,7 @@ static void terminal_reverse_index(BlitSession *session, BlitSurface *surface)
         return;
     }
     if (top >= bottom || !surface_cursor_within_margins(surface)) return;
-    for (y = bottom; y > top; --y)
-        terminal_copy_cells(surface, y, y - 1, left, right);
-    terminal_blank_cells(session, surface, top, left, right);
-    mark_surface_damage_rect(surface, left, top, right - left + 1,
-                             bottom - top + 1);
-    terminal_scroll_graphics(session, surface, top, bottom, left, right, 1);
+    terminal_move_rows(session, surface, top, bottom, left, right, 1);
 }
 
 static void terminal_reset_tabs(BlitSurface *surface)
@@ -14436,16 +14149,15 @@ static void terminal_fill_rectangle(BlitSession *session, BlitSurface *surface,
     for (y = rectangle.top; y <= rectangle.bottom; ++y) {
         for (x = rectangle.left; x <= rectangle.right; ++x) {
             terminal_clear_wide_overlap(surface, x, y);
-            surface->codepoints[y][x] = (uint32_t)code;
-            surface->combining_count[y][x] = 0;
-            surface->cells[y][x] = (char)(code < 128 ? code : '?');
-            surface->attributes[y][x] = session->terminal_attributes;
-            surface->foreground[y][x] = session->terminal_foreground_set ?
+            surface->rows[y].cells[x].codepoint = (uint32_t)code;
+            surface->rows[y].cells[x].combining_count = 0;
+            surface->rows[y].cells[x].attributes = session->terminal_attributes;
+            surface->rows[y].cells[x].foreground = session->terminal_foreground_set ?
                 session->terminal_foreground + 1 : 0;
-            surface->background[y][x] = session->terminal_background_set ?
+            surface->rows[y].cells[x].background = session->terminal_background_set ?
                 session->terminal_background + 1 : 0;
-            surface->underline_color[y][x] = 0;
-            surface->links[y][x] = session->terminal_link;
+            surface->rows[y].cells[x].underline_color = 0;
+            surface->rows[y].cells[x].link = session->terminal_link;
         }
         terminal_normalize_wide_row(surface, y);
     }
@@ -14477,20 +14189,14 @@ static void terminal_erase_rectangle(BlitSession *session,
  *
  * A complete-cell row snapshot plus vertical memmove ordering gives the
  * same result as reading the whole source before writing any destination.
- * Scratch storage is bounded by one row, with no allocation per operation.
+ * Scratch storage is bounded by one row, allocated only for combining marks.
  * This changes cells only, not retained graphics (ADR0175). */
 static void terminal_copy_rectangle(const BlitSession *session,
                                     BlitSurface *surface, const int *params,
                                     int param_count)
 {
-    struct {
-        uint32_t codepoint, foreground, background, underline_color;
-        uint32_t combining[BLIT_MAX_COMBINING];
-        uint32_t attributes;
-        uint16_t link;
-        char cell;
-        unsigned char combining_count;
-    } row[BLIT_MAX_CELL_COLS];
+    BlitCell cells[BLIT_MAX_CELL_COLS];
+    BlitRow row = {cells, NULL, BLIT_MAX_CELL_COLS};
     BlitRectangle source;
     BlitRectangle destination;
     int origin_top = session->terminal_origin_mode ? surface->scroll_top : 0;
@@ -14543,41 +14249,19 @@ static void terminal_copy_rectangle(const BlitSession *session,
     stop = top > source.top ? -1 : height;
     step = top > source.top ? -1 : 1;
     for (y = first; y != stop; y += step) {
-        for (x = 0; x < width; ++x) {
-            int sx = source.left + x, sy = source.top + y;
-            row[x].cell = surface->cells[sy][sx];
-            row[x].codepoint = surface->codepoints[sy][sx];
-            row[x].combining_count = surface->combining_count[sy][sx];
-            memcpy(row[x].combining, surface->combining[sy][sx], sizeof(row[x].combining));
-            row[x].attributes = surface->attributes[sy][sx];
-            row[x].foreground = surface->foreground[sy][sx];
-            row[x].background = surface->background[sy][sx];
-            row[x].underline_color = surface->underline_color[sy][sx];
-            row[x].link = surface->links[sy][sx];
-        }
+        blit_row_copy(&row, 0, &surface->rows[source.top + y], source.left, width);
         /* Only old boundary partners can be outside the overwritten range.
            Do this before installing any copied owner/continuation pair. */
         terminal_clear_wide_overlap(surface, left, top + y);
         terminal_clear_wide_overlap(surface, left + width - 1, top + y);
-        for (x = 0; x < width; ++x) {
-            int destination_x = left + x;
-            int destination_y = top + y;
-            surface->cells[destination_y][destination_x] = row[x].cell;
-            surface->codepoints[destination_y][destination_x] = row[x].codepoint;
-            surface->combining_count[destination_y][destination_x] = row[x].combining_count;
-            memcpy(surface->combining[destination_y][destination_x], row[x].combining, sizeof(row[x].combining));
-            surface->attributes[destination_y][destination_x] = row[x].attributes;
-            surface->foreground[destination_y][destination_x] = row[x].foreground;
-            surface->background[destination_y][destination_x] = row[x].background;
-            surface->underline_color[destination_y][destination_x] = row[x].underline_color;
-            surface->links[destination_y][destination_x] = row[x].link;
-        }
-        if (row[0].attributes & BLIT_ATTR_CONTINUATION)
+        blit_row_copy(&surface->rows[top + y], left, &row, 0, width);
+        if (cells[0].attributes & BLIT_ATTR_CONTINUATION)
             terminal_clear_cell(surface, left, top + y);
-        if (row[width - 1].attributes & BLIT_ATTR_WIDE)
+        if (cells[width - 1].attributes & BLIT_ATTR_WIDE)
             terminal_clear_cell(surface, left + width - 1, top + y);
         terminal_normalize_wide_row(surface, top + y);
     }
+    free(row.marks);
     destination.top = top;
     destination.left = left;
     destination.bottom = top + height - 1;
@@ -14645,12 +14329,12 @@ static void terminal_attribute_rectangle(BlitSession *session,
             to = y == rectangle.bottom ? rectangle.right : surface->width - 1;
         }
         for (x = from; x <= to; ++x) {
-            uint32_t attributes = surface->attributes[y][x];
+            uint32_t attributes = surface->rows[y].cells[x].attributes;
             if (reverse)
                 attributes ^= set;
             else
                 attributes = (uint32_t)((attributes & ~clear) | set);
-            surface->attributes[y][x] = attributes;
+            surface->rows[y].cells[x].attributes = attributes;
         }
     }
     if (session->terminal_attribute_extent_stream) {
@@ -15310,7 +14994,7 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         }
         if (amount > 0 && command == '@') {
             if (amount == 1 &&
-                (surface->attributes[surface->cursor_y][surface->cursor_x] &
+                (surface->rows[surface->cursor_y].cells[surface->cursor_x].attributes &
                  BLIT_ATTR_CONTINUATION)) {
                 /* Inserting at the second half of a wide glyph replaces the
                    glyph's two-cell footprint; it must not move the following
@@ -15320,59 +15004,17 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
                 terminal_clear_cell(surface, surface->cursor_x,
                                     surface->cursor_y);
             } else {
-                /* A same-row shift, so it runs from the right margin
-                   inward or it would overwrite its own source. The range
-                   helper copies a column between two rows and cannot express
-                   this. */
-                for (x = right; x >= surface->cursor_x + amount; --x) {
-                    int source = x - amount;
-                    surface->cells[surface->cursor_y][x] =
-                        surface->cells[surface->cursor_y][source];
-                    surface->codepoints[surface->cursor_y][x] =
-                        surface->codepoints[surface->cursor_y][source];
-                    memcpy(surface->combining[surface->cursor_y][x],
-                           surface->combining[surface->cursor_y][source],
-                           sizeof(surface->combining[surface->cursor_y][x]));
-                    surface->combining_count[surface->cursor_y][x] =
-                        surface->combining_count[surface->cursor_y][source];
-                    surface->foreground[surface->cursor_y][x] =
-                        surface->foreground[surface->cursor_y][source];
-                    surface->background[surface->cursor_y][x] =
-                        surface->background[surface->cursor_y][source];
-                    surface->underline_color[surface->cursor_y][x] =
-                        surface->underline_color[surface->cursor_y][source];
-                    surface->attributes[surface->cursor_y][x] =
-                        surface->attributes[surface->cursor_y][source];
-                    surface->links[surface->cursor_y][x] =
-                        surface->links[surface->cursor_y][source];
-                }
+                blit_row_copy(&surface->rows[surface->cursor_y], surface->cursor_x + amount,
+                              &surface->rows[surface->cursor_y], surface->cursor_x,
+                              right - amount - surface->cursor_x + 1);
                 for (x = surface->cursor_x;
                      x < surface->cursor_x + amount && x <= right; ++x)
                     terminal_clear_cell(surface, x, surface->cursor_y);
             }
         } else if (amount > 0) {
-            for (x = surface->cursor_x; x <= right - amount; ++x) {
-                int source = x + amount;
-                surface->cells[surface->cursor_y][x] =
-                    surface->cells[surface->cursor_y][source];
-                surface->codepoints[surface->cursor_y][x] =
-                    surface->codepoints[surface->cursor_y][source];
-                memcpy(surface->combining[surface->cursor_y][x],
-                       surface->combining[surface->cursor_y][source],
-                       sizeof(surface->combining[surface->cursor_y][x]));
-                surface->combining_count[surface->cursor_y][x] =
-                    surface->combining_count[surface->cursor_y][source];
-                surface->foreground[surface->cursor_y][x] =
-                    surface->foreground[surface->cursor_y][source];
-                surface->background[surface->cursor_y][x] =
-                    surface->background[surface->cursor_y][source];
-                surface->underline_color[surface->cursor_y][x] =
-                    surface->underline_color[surface->cursor_y][source];
-                surface->attributes[surface->cursor_y][x] =
-                    surface->attributes[surface->cursor_y][source];
-                surface->links[surface->cursor_y][x] =
-                    surface->links[surface->cursor_y][source];
-            }
+            blit_row_copy(&surface->rows[surface->cursor_y], surface->cursor_x,
+                          &surface->rows[surface->cursor_y], surface->cursor_x + amount,
+                          right - amount - surface->cursor_x + 1);
             for (x = right - amount + 1; x <= right; ++x)
                 terminal_clear_cell(surface, x, surface->cursor_y);
         }
@@ -15406,7 +15048,6 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         int bottom = surface->scroll_bottom;
         int left = surface_line_start(surface);
         int right = surface_line_end(surface);
-        int y;
         /* With left/right margins set, insertion and deletion shift only the
            columns inside them and leave the rest of each row alone. Outside
            them -- which is every client that has not asked for DECLRMM --
@@ -15420,23 +15061,13 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
             count = 0;
         else if (count > bottom - top + 1)
             count = bottom - top + 1;
-        if (command == 'L') {
-            for (y = bottom; y >= top + count; --y)
-                terminal_copy_cells(surface, y, y - count, left, right);
-            for (y = top; y < top + count; ++y)
-                terminal_blank_cells(session, surface, y, left, right);
-        } else {
-            for (y = top; y <= bottom - count; ++y)
-                terminal_copy_cells(surface, y, y + count, left, right);
-            for (y = bottom - count + 1; y <= bottom; ++y)
-                terminal_blank_cells(session, surface, y, left, right);
-        }
         /* VT line insertion/deletion leaves the cursor at the left margin. */
         surface->cursor_x = left;
+        /* Marked even when no row moves: the cursor did. */
         mark_surface_damage_rect(surface, left, top, right - left + 1,
                                  bottom - top + 1);
-        terminal_scroll_graphics(session, surface, top, bottom, left, right,
-                                 command == 'L' ? count : -count);
+        terminal_move_rows(session, surface, top, bottom, left, right,
+                           command == 'L' ? count : -count);
     } else if (prefix == 0 && intermediate == 0 &&
                (command == 'S' || command == 'T')) {
         int count = has_first && first > 0 ? first : 1;
@@ -15444,26 +15075,10 @@ static void terminal_apply_csi(BlitSession *session, BlitSurface *surface,
         int bottom = surface->scroll_bottom;
         int left = surface_line_start(surface);
         int right = surface_line_end(surface);
-        int y;
         /* Scrolling the region scrolls only the columns inside the
            horizontal margins (issue #3). */
-        if (count > bottom - top + 1)
-            count = bottom - top + 1;
-        if (command == 'S') {
-            for (y = top; y <= bottom - count; ++y)
-                terminal_copy_cells(surface, y, y + count, left, right);
-            for (y = bottom - count + 1; y <= bottom; ++y)
-                terminal_blank_cells(session, surface, y, left, right);
-        } else {
-            for (y = bottom; y >= top + count; --y)
-                terminal_copy_cells(surface, y, y - count, left, right);
-            for (y = top; y < top + count; ++y)
-                terminal_blank_cells(session, surface, y, left, right);
-        }
-        mark_surface_damage_rect(surface, left, top, right - left + 1,
-                                 bottom - top + 1);
-        terminal_scroll_graphics(session, surface, top, bottom, left, right,
-                                 command == 'S' ? -count : count);
+        terminal_move_rows(session, surface, top, bottom, left, right,
+                           command == 'S' ? -count : count);
     } else if (command == 'E' || command == 'F') {
         int count = has_first && first > 0 ? first : 1;
         surface->cursor_y += command == 'E' ? count : -count;
@@ -15557,17 +15172,15 @@ static void terminal_add_combining(BlitSession *session, BlitSurface *surface,
     int y = surface->cursor_y;
     unsigned char count;
     if (x < 0) return;
-    if (surface->attributes[y][x] & BLIT_ATTR_CONTINUATION) --x;
+    if (surface->rows[y].cells[x].attributes & BLIT_ATTR_CONTINUATION) --x;
     if (x < 0) return;
-    count = surface->combining_count[y][x];
-    if (count >= BLIT_MAX_COMBINING) return;
-    surface->combining[y][x][count] = codepoint;
-    surface->combining_count[y][x] = count + 1;
+    count = surface->rows[y].cells[x].combining_count;
+    if (!blit_row_add_mark(&surface->rows[y], x, codepoint)) return;
     if (session->terminal_emoji_layout && session->terminal_cluster_active &&
         session->terminal_cluster_x == x && session->terminal_cluster_y == y)
         blit_cell_cluster_init(&session->terminal_last_cluster,
-            surface->codepoints[y][x], surface->combining[y][x], count + 1,
-            (surface->attributes[y][x] & BLIT_ATTR_WIDE) ? 2 : 1);
+            surface->rows[y].cells[x].codepoint, blit_row_marks(&surface->rows[y], x), count + 1,
+            (surface->rows[y].cells[x].attributes & BLIT_ATTR_WIDE) ? 2 : 1);
     mark_surface_damage(surface, x, y);
 }
 
@@ -15630,42 +15243,40 @@ static void terminal_put_codepoint(BlitSession *session, BlitSurface *surface,
         goto advance_cursor;
     if (session->terminal_insert_mode) {
         int x;
-        for (x = surface->width - 1; x >= surface->cursor_x + cell_width; --x)
-            terminal_copy_cell(surface, x, x - cell_width,
-                               surface->cursor_y);
+        blit_row_copy(&surface->rows[surface->cursor_y], surface->cursor_x + cell_width,
+                      &surface->rows[surface->cursor_y], surface->cursor_x,
+                      surface->width - surface->cursor_x - cell_width);
         for (x = 0; x < cell_width && surface->cursor_x + x < surface->width;
              ++x)
             terminal_clear_cell(surface, surface->cursor_x + x,
                                 surface->cursor_y);
     }
     glyph_x = surface->cursor_x;
-    if (surface->attributes[surface->cursor_y][glyph_x] &
+    if (surface->rows[surface->cursor_y].cells[glyph_x].attributes &
         BLIT_ATTR_CONTINUATION)
         mark_surface_damage(surface, glyph_x - 1, surface->cursor_y);
     terminal_clear_wide_overlap(surface, glyph_x, surface->cursor_y);
     terminal_clear_cell(surface, glyph_x, surface->cursor_y);
-    surface->codepoints[surface->cursor_y][surface->cursor_x] = codepoint;
-    surface->cells[surface->cursor_y][surface->cursor_x] =
-        codepoint < 0x80 ? (char)codepoint : '?';
+    surface->rows[surface->cursor_y].cells[surface->cursor_x].codepoint = codepoint;
     if (session->terminal_foreground_set)
-        surface->foreground[surface->cursor_y][surface->cursor_x] =
+        surface->rows[surface->cursor_y].cells[surface->cursor_x].foreground =
             session->terminal_foreground + 1;
     if (session->terminal_background_set)
-        surface->background[surface->cursor_y][surface->cursor_x] =
+        surface->rows[surface->cursor_y].cells[surface->cursor_x].background =
             session->terminal_background + 1;
     if (session->terminal_underline_color_set)
-        surface->underline_color[surface->cursor_y][surface->cursor_x] =
+        surface->rows[surface->cursor_y].cells[surface->cursor_x].underline_color =
             session->terminal_underline_color + 1;
-    surface->attributes[surface->cursor_y][surface->cursor_x] =
+    surface->rows[surface->cursor_y].cells[surface->cursor_x].attributes =
         session->terminal_attributes | (cell_width == 2 ? BLIT_ATTR_WIDE : 0);
-    surface->links[surface->cursor_y][surface->cursor_x] =
+    surface->rows[surface->cursor_y].cells[surface->cursor_x].link =
         session->terminal_link;
     if (cell_width == 2) {
         terminal_clear_cell(surface, surface->cursor_x + 1,
                             surface->cursor_y);
-        surface->attributes[surface->cursor_y][surface->cursor_x + 1] =
+        surface->rows[surface->cursor_y].cells[surface->cursor_x + 1].attributes =
             BLIT_ATTR_CONTINUATION;
-        surface->links[surface->cursor_y][surface->cursor_x + 1] =
+        surface->rows[surface->cursor_y].cells[surface->cursor_x + 1].link =
             session->terminal_link;
     }
     mark_surface_damage_width(surface, glyph_x, surface->cursor_y,
@@ -15689,8 +15300,7 @@ static void terminal_put_cluster(BlitSession *session, BlitSurface *surface,
     int x, y;
     terminal_put_codepoint(session, surface, key.scalars[0], key.columns);
     x = session->terminal_cluster_x; y = session->terminal_cluster_y;
-    memcpy(surface->combining[y][x], key.scalars + 1, (key.length - 1) * sizeof(uint32_t));
-    surface->combining_count[y][x] = (unsigned char)(key.length - 1);
+    blit_row_set_marks(&surface->rows[y], x, key.scalars + 1, (unsigned)(key.length - 1));
     key.columns = session->terminal_last_width;
     session->terminal_last_cluster = key;
     session->terminal_cluster_active = 1;
@@ -15702,7 +15312,7 @@ static int terminal_extend_emoji(BlitSession *session, BlitSurface *surface,
 {
     BlitCellCluster key, observed;
     unsigned node;
-    int x, y, width, left, right, i;
+    int x, y, width, left, right;
     if (!session->terminal_emoji_layout || !session->terminal_cluster_active) return 0;
     key = session->terminal_last_cluster;
     x = session->terminal_cluster_x; y = session->terminal_cluster_y;
@@ -15710,9 +15320,9 @@ static int terminal_extend_emoji(BlitSession *session, BlitSurface *surface,
     if (x < left || x > right || y < 0 || y >= surface->height ||
         surface->cursor_y != y || surface->cursor_x !=
             (x + key.columns > right ? right : x + key.columns) ||
-        !blit_cell_cluster_init(&observed, surface->codepoints[y][x],
-            surface->combining[y][x], surface->combining_count[y][x],
-            (surface->attributes[y][x] & BLIT_ATTR_WIDE) ? 2 : 1) ||
+        !blit_cell_cluster_init(&observed, surface->rows[y].cells[x].codepoint,
+            blit_row_marks(&surface->rows[y], x), surface->rows[y].cells[x].combining_count,
+            (surface->rows[y].cells[x].attributes & BLIT_ATTR_WIDE) ? 2 : 1) ||
         !blit_cell_cluster_equal(&key, &observed)) return 0;
     node = blit_emoji_extend(key.scalars[0], key.scalars + 1, key.length - 1, codepoint);
     if (!node) return 0;
@@ -15731,21 +15341,20 @@ static int terminal_extend_emoji(BlitSession *session, BlitSurface *surface,
             return 1;
         } else {
             if (session->terminal_insert_mode) {
-                for (i = right; i > x + 1; --i) terminal_copy_cell(surface, i, i - 1, y);
+                blit_row_copy(&surface->rows[y], x + 2, &surface->rows[y], x + 1, right - x - 1);
                 mark_surface_damage_width(surface, x, y, right - x + 1);
             } else terminal_clear_wide_overlap(surface, x + 1, y);
             terminal_clear_cell(surface, x + 1, y);
-            surface->attributes[y][x] |= BLIT_ATTR_WIDE;
-            surface->attributes[y][x + 1] = BLIT_ATTR_CONTINUATION;
-            surface->links[y][x + 1] = surface->links[y][x];
+            surface->rows[y].cells[x].attributes |= BLIT_ATTR_WIDE;
+            surface->rows[y].cells[x + 1].attributes = BLIT_ATTR_CONTINUATION;
+            surface->rows[y].cells[x + 1].link = surface->rows[y].cells[x].link;
             if (session->terminal_insert_mode) terminal_normalize_wide_row(surface, y);
             surface->cursor_x = x + 2 > right ? right : x + 2;
             session->terminal_wrap_pending = x + 2 > right && session->terminal_autowrap;
         }
     }
     key.columns = width;
-    memcpy(surface->combining[y][x], key.scalars + 1, (key.length - 1) * sizeof(uint32_t));
-    surface->combining_count[y][x] = (unsigned char)(key.length - 1);
+    blit_row_set_marks(&surface->rows[y], x, key.scalars + 1, (unsigned)(key.length - 1));
     session->terminal_last_cluster = key;
     session->terminal_last_width = width;
     mark_surface_damage_width(surface, x, y, width);
@@ -18682,6 +18291,7 @@ static int create_session(BlitRuntime *runtime, const char *json,
                     return 0;
                 }
                 runtime->surfaces[i] = surface;
+                surface_grid_init(surface);
                 surface->used = 1;
                 surface->id = session->id;
                 surface->revision = 1;
@@ -19560,8 +19170,7 @@ static int resize_session_surface(BlitSession *session, BlitSurface *surface,
                                   int width, int height)
 {
     struct winsize size;
-    int x;
-    int y;
+    int screen, y;
 
     if (width < 1 || height < 1 || width > BLIT_MAX_CELL_COLS ||
         height > BLIT_MAX_CELL_ROWS)
@@ -19581,35 +19190,12 @@ static int resize_session_surface(BlitSession *session, BlitSurface *surface,
        Hibr relies on this while resizing an attached
        desktop: clearing the whole grid here causes a blank frame and leaves
        stale combining/underline data to reappear after a later redraw. */
-    for (y = 0; y < BLIT_MAX_CELL_ROWS; ++y) {
-        for (x = 0; x < BLIT_MAX_CELL_COLS; ++x) {
-            int outside = x >= width || y >= height;
-            int cut_live = x == width - 1 && (surface->attributes[y][x] & BLIT_ATTR_WIDE);
-            int cut_saved = x == width - 1 && (surface->alternate_attributes[y][x] & BLIT_ATTR_WIDE);
-            if (outside || cut_live) {
-                surface->cells[y][x] = 0;
-                surface->codepoints[y][x] = 0;
-                memset(surface->combining[y][x], 0,
-                       sizeof(surface->combining[y][x]));
-                surface->combining_count[y][x] = 0;
-                surface->foreground[y][x] = 0;
-                surface->background[y][x] = 0;
-                surface->underline_color[y][x] = 0;
-                surface->attributes[y][x] = 0;
-                surface->links[y][x] = 0;
-            }
-            if (outside || cut_saved) {
-                surface->alternate_cells[y][x] = 0;
-                surface->alternate_codepoints[y][x] = 0;
-                memset(surface->alternate_combining[y][x], 0,
-                       sizeof(surface->alternate_combining[y][x]));
-                surface->alternate_combining_count[y][x] = 0;
-                surface->alternate_foreground[y][x] = 0;
-                surface->alternate_background[y][x] = 0;
-                surface->alternate_underline_color[y][x] = 0;
-                surface->alternate_attributes[y][x] = 0;
-                surface->alternate_links[y][x] = 0;
-            }
+    for (screen = 0; screen < 2; ++screen) {
+        BlitRow *rows = screen ? surface->saved_rows : surface->rows;
+        for (y = 0; y < surface->height; ++y) {
+            int keep = y >= height ? 0 :
+                rows[y].cells[width - 1].attributes & BLIT_ATTR_WIDE ? width - 1 : width;
+            blit_row_clear(&rows[y], keep, BLIT_MAX_CELL_COLS - keep);
         }
     }
     surface->width = width;
@@ -20731,6 +20317,7 @@ static void destroy_session(BlitRuntime *runtime, BlitSession *session)
         runtime->outputs[i].initialized = 0;
     if (surface != NULL) {
         terminal_scrollback_release(surface);
+        surface_grid_release(surface);
         blit_graphics_scene_free(&surface->graphics_presented);
         blit_graphics_scene_free(&surface->graphics_prepared);
         free(surface->blink_shown);
@@ -30233,15 +29820,7 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
             runtime_terminal_cell_height(runtime);
         views[view_count].columns = surface->width;
         views[view_count].rows = surface->height;
-        views[view_count].stride = BLIT_MAX_CELL_COLS;
-        views[view_count].codepoints = &surface->codepoints[0][0];
-        views[view_count].combining = &surface->combining[0][0][0];
-        views[view_count].combining_count = &surface->combining_count[0][0];
-        views[view_count].foreground = &surface->foreground[0][0];
-        views[view_count].background = &surface->background[0][0];
-        views[view_count].underline_color =
-            &surface->underline_color[0][0];
-        views[view_count].attributes = &surface->attributes[0][0];
+        views[view_count].grid = surface->rows;
         views[view_count].cursor_x = surface->cursor_x;
         views[view_count].cursor_y = surface->cursor_y;
         views[view_count].cursor_visible = surface->cursor_visible;

@@ -553,11 +553,10 @@ static void kms_gles_images(BlitKms *kms, KmsGlesResources *r,
    the pen only for a lone Blit icon (plane 16, either range while the
    transition lasts: blit_icon_codepoint), so only those carry it here: a
    text cell with pen bits shares the text sprite. */
-static int kms_sprite_pen(const BlitKmsSurfaceView *view, int index)
+static int kms_sprite_pen(const BlitCell *cell)
 {
-    uint32_t cp = view->codepoints[index];
-    if (!blit_icon_codepoint(cp) || (view->combining_count && view->combining_count[index])) return 0;
-    return KMS_ICON_PEN(view->attributes[index]);
+    if (!blit_icon_codepoint(cell->codepoint) || cell->combining_count) return 0;
+    return KMS_ICON_PEN(cell->attributes);
 }
 
 /* ADR 0241: a run's shaped word as one sprite, the raster's whole canvas
@@ -630,14 +629,15 @@ static const KmsSprite *kms_word_sprite(BlitKms *kms, KmsGlesResources *r, const
 }
 
 static void kms_gles_glyph(BlitKms *kms, KmsGlesResources *r,
-                           const BlitKmsSurfaceView *view, KmsRowWords *rw, int index,
+                           const BlitKmsSurfaceView *view, KmsRowWords *rw,
+                           int row, int column,
                            int x, int y, int width, int ch, uint32_t fg,
                            int lean, int bold)
 {
-    uint32_t attr = view->attributes[index];
+    const BlitCell *cell = &view->grid[row].cells[column];
+    uint32_t attr = cell->attributes;
     const BlitFont *font = kms->font;
     const KmsSprite *sprite;
-    int row = index / view->stride, column = index % view->stride;
     /* ADR 0241: a cell of a run draws its sub-rectangle of the word's
        sprite, as draw_cell_ink draws its slice. */
     if (font && font->raster_word_get && rw && kms_row_words(view, row, rw) &&
@@ -665,10 +665,10 @@ static void kms_gles_glyph(BlitKms *kms, KmsGlesResources *r,
     }
     sprite = kms_sprite(kms, r, kms->font,
         (attr & KMS_ATTR_WIDE) ? kms->wide_font : NULL,
-        view->codepoints[index] ? view->codepoints[index] : ' ',
-        view->combining ? &view->combining[index * BLIT_MAX_COMBINING] : NULL,
-        view->combining_count ? view->combining_count[index] : 0,
-        width, ch, lean, bold, 0, kms_sprite_pen(view, index), KMS_FACE(attr), view->glyph_view);
+        cell->codepoint ? cell->codepoint : ' ',
+        blit_row_marks(&view->grid[row], column),
+        cell->combining_count,
+        width, ch, lean, bold, 0, kms_sprite_pen(cell), KMS_FACE(attr), view->glyph_view);
     if (sprite == NULL || sprite->w == 0) return;
     blit_gles_quad(kms->gles, sprite->mode, r->atlas, r->atlas_size, r->atlas_size,
                    sprite->atlas_x, sprite->atlas_y, sprite->w, sprite->h,
@@ -807,10 +807,10 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
     for (row = first_row; row < last_row; ++row) {
         column = first_column;
         while (column < last_column) {
-            uint32_t background = view_cell_background(view, row * view->stride + column);
+            uint32_t background = view_cell_background(view, row, column);
             int end = column + 1;
             while (end < last_column &&
-                   view_cell_background(view, row * view->stride + end) == background)
+                   view_cell_background(view, row, end) == background)
                 ++end;
             if (background != floor_colour)
                 blit_gles_rect(kms->gles, x0 + column * cw, y0 + row * ch,
@@ -825,15 +825,15 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
         blit_gles_clip(kms->gles, x0, y0, x1 - x0, y1 - y0);
     for (row = src_row0; row < src_row1; ++row)
         for (column = src_col0; column < src_col1; ++column) {
-            int index = row * view->stride + column;
-            uint32_t fg = view->foreground[index] ?
-                view->foreground[index] - 1 : view->default_foreground;
-            uint32_t bg = view->background[index] ?
-                view->background[index] - 1 : view->default_background;
-            int line_set = view->underline_color != NULL && view->underline_color[index];
-            uint32_t underline = line_set ? view->underline_color[index] - 1 : fg;
-            uint32_t cp = view->codepoints[index] ? view->codepoints[index] : ' ';
-            uint32_t attr = view->attributes[index];
+            const BlitCell *cell = &view->grid[row].cells[column];
+            uint32_t fg = cell->foreground ?
+                cell->foreground - 1 : view->default_foreground;
+            uint32_t bg = cell->background ?
+                cell->background - 1 : view->default_background;
+            int line_set = cell->underline_color != 0;
+            uint32_t underline = line_set ? cell->underline_color - 1 : fg;
+            uint32_t cp = cell->codepoint ? cell->codepoint : ' ';
+            uint32_t attr = cell->attributes;
             int width = (attr & KMS_ATTR_WIDE) ? cw * 2 : cw;
             int lean = (attr & KMS_ATTR_ITALIC) ? italic_lean : 0;
             int x = x0 + column * cw, y = y0 + row * ch;
@@ -842,7 +842,7 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
             if (attr & 2) fg = (fg & 0xfefefeU) >> 1;
             if (cp == ' ' && bg == floor_colour &&
                 !(attr & (4 | KMS_ATTR_FRAMED | KMS_ATTR_SHADOW)) &&
-                (view->combining_count == NULL || view->combining_count[index] == 0))
+                cell->combining_count == 0)
                 continue;
             if (attr & KMS_ATTR_CONTINUATION) continue;
             pens = blit_window_pens(fg, bg, line_set, underline);
@@ -867,7 +867,7 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
             if (blit_chrome_colour(cp))
                 kms_gles_window_glyph(kms, r, cp, x, y, width, ch, &pens);
             else
-                kms_gles_glyph(kms, r, view, &row_words, index, x, y + (KMS_FRAMED_PRESSED(attr) ? 1 : 0),
+                kms_gles_glyph(kms, r, view, &row_words, row, column, x, y + (KMS_FRAMED_PRESSED(attr) ? 1 : 0),
                                width, ch, fg, lean, (attr & 1) != 0);
             /* Underline and strike are clipped to the region, as fill_rect
                is in draw_view. */
@@ -905,15 +905,16 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
         view->cursor_y < view->rows && view->cursor_y >= first_row &&
         view->cursor_y < last_row) {
         int cursor_column = view->cursor_x < view->columns ? view->cursor_x : view->columns - 1;
-        int cursor_cells = 1, cursor_index, cursor_x, cursor_y = y0 + view->cursor_y * ch;
+        int cursor_cells = 1, cursor_x, cursor_y = y0 + view->cursor_y * ch;
+        const BlitCell *cursor_cell;
         uint32_t cursor_attr;
         if (cursor_column < 0) cursor_column = 0;
-        cursor_index = view->cursor_y * view->stride + cursor_column;
-        cursor_attr = view->attributes[cursor_index];
+        cursor_cell = &view->grid[view->cursor_y].cells[cursor_column];
+        cursor_attr = cursor_cell->attributes;
         if ((cursor_attr & KMS_ATTR_CONTINUATION) && cursor_column > 0) {
             --cursor_column;
-            cursor_index = view->cursor_y * view->stride + cursor_column;
-            cursor_attr = view->attributes[cursor_index];
+            cursor_cell = &view->grid[view->cursor_y].cells[cursor_column];
+            cursor_attr = cursor_cell->attributes;
         }
         if (cursor_attr & KMS_ATTR_WIDE) cursor_cells = 2;
         if (cursor_column >= last_column || cursor_column + cursor_cells <= first_column)
@@ -925,8 +926,8 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
         else if (view->cursor_style == 5 || view->cursor_style == 6)
             blit_gles_rect(kms->gles, cursor_x, cursor_y, 1, ch, KMS_WHITE, 255);
         else {
-            uint32_t cursor_cp = view->codepoints[cursor_index];
-            uint32_t cursor_bg = view_cell_background(view, cursor_index);
+            uint32_t cursor_cp = cursor_cell->codepoint;
+            uint32_t cursor_bg = view_cell_background(view, view->cursor_y, cursor_column);
             blit_gles_rect(kms->gles, cursor_x, cursor_y, cw * cursor_cells, ch,
                            KMS_WHITE, 255);
             if (blit_font_has_overhang(font)) {
@@ -942,18 +943,18 @@ static void kms_gles_view(BlitKms *kms, KmsGlesResources *r, const KmsOutput *ou
                 blit_gles_clip(kms->gles, cx0, cy0, cx1 - cx0, cy1 - cy0);
                 for (sy = sources.source_y0; sy < sources.source_y1; ++sy)
                     for (sx = sources.source_x0; sx < sources.source_x1; ++sx) {
-                        int at = sy * view->stride + sx;
-                        uint32_t a = view->attributes[at];
-                        if (!view->codepoints[at] ||
+                        const BlitCell *from = &view->grid[sy].cells[sx];
+                        uint32_t a = from->attributes;
+                        if (!from->codepoint ||
                             (a & (KMS_ATTR_CONTINUATION | KMS_ATTR_CONCEAL)))
                             continue;
-                        kms_gles_glyph(kms, r, view, &row_words, at, x0 + sx * cw, y0 + sy * ch,
+                        kms_gles_glyph(kms, r, view, &row_words, sy, sx, x0 + sx * cw, y0 + sy * ch,
                                        (a & KMS_ATTR_WIDE) ? cw * 2 : cw, ch, cursor_bg,
                                        (a & KMS_ATTR_ITALIC) ? italic_lean : 0, (a & 1) != 0);
                     }
                 blit_gles_clip(kms->gles, x0, y0, x1 - x0, y1 - y0);
             } else if (cursor_cp != 0 && cursor_cp != ' ' && !(cursor_attr & KMS_ATTR_CONCEAL))
-                kms_gles_glyph(kms, r, view, &row_words, cursor_index, cursor_x, cursor_y,
+                kms_gles_glyph(kms, r, view, &row_words, view->cursor_y, cursor_column, cursor_x, cursor_y,
                                cw * cursor_cells, ch, cursor_bg,
                                (cursor_attr & KMS_ATTR_ITALIC) ? italic_lean : 0,
                                (cursor_attr & 1) != 0);

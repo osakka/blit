@@ -5,6 +5,7 @@
    Terminus and wide fonts, so glyphs are the ones the host draws. */
 #include "../../src/blit_kms.c"
 #include "../../src/blit_raster.h"
+#include "gate_grid.h"
 
 #define W 320
 #define H 160
@@ -154,7 +155,7 @@ static void diff(const char *scene, const BlitKmsSurfaceView *view)
             int cx = (i % W - view->origin_x) / view->cell_width;
             int cy = (i / W - view->origin_y) / view->cell_height;
             if (worst == 2 && cx >= 0 && cy >= 0 && cx < view->columns && cy < view->rows &&
-                (view->attributes[cy * view->stride + cx] & 1))
+                (gate_cells.attributes[cy * gate_cells.stride + cx] & 1))
                 worst = 1;
         }
         if (worst > 1) {
@@ -208,10 +209,10 @@ int main(void)
 
     memset(&view, 0, sizeof(view));
     view.display_id = 7; view.surface_id = 1;
-    view.columns = COLS; view.rows = ROWS; view.stride = COLS;
+    view.columns = COLS; view.rows = ROWS; gate_cells.stride = COLS;
     view.cell_width = CW; view.cell_height = CH;
-    view.codepoints = codepoints; view.foreground = foreground;
-    view.background = background; view.attributes = attributes;
+    gate_cells.codepoints = codepoints; gate_cells.foreground = foreground;
+    gate_cells.background = background; gate_cells.attributes = attributes;
     view.default_foreground = 0xd0d0d0; view.default_background = 0x101820;
     view.graphics = image_table; view.graphics_count = GATE_IMAGES;
 
@@ -290,8 +291,8 @@ int main(void)
         memset(counts, 0, sizeof(counts));
         combining[(3 * COLS + 5) * BLIT_MAX_COMBINING] = 0x0650;
         counts[3 * COLS + 5] = 1;
-        view.combining = combining;
-        view.combining_count = counts;
+        gate_cells.combining = combining;
+        gate_cells.combining_count = counts;
         view.cursor_visible = 0;
         view.surface_revision = 10;
         compare("hack, emoji, arabic", &kms, out, &view);
@@ -353,7 +354,7 @@ int main(void)
         memset(combining, 0, sizeof(combining));
         memset(counts, 0, sizeof(counts));
         view.cell_width = 11; view.cell_height = 22; view.columns = 29; view.rows = 7;
-        view.combining = combining; view.combining_count = counts;
+        gate_cells.combining = combining; gate_cells.combining_count = counts;
         for (k = 0; k < 22; ++k) {
             int i = 1 * COLS + 2 + k;
             codepoints[i] = line1[k][0] == 0x20 ? 0 : line1[k][0];
@@ -394,7 +395,7 @@ int main(void)
         codepoints[5 * COLS + 17] = 0xfe92;
         view.surface_revision = 35;
         compare_damage("damage: a letter beside a refused run", &kms, out, &view, 17, 5, 1, 1);
-        view.combining = NULL; view.combining_count = NULL;
+        gate_cells.combining = NULL; gate_cells.combining_count = NULL;
     }
     /* Scaled images, as a wallpaper is: odd ratios up and down. */
     {
@@ -402,7 +403,7 @@ int main(void)
         int k;
         reset();
         view.cell_width = 11; view.cell_height = 22; view.columns = 29; view.rows = 7;
-        view.combining = NULL; view.combining_count = NULL; view.cursor_visible = 0;
+        gate_cells.combining = NULL; gate_cells.combining_count = NULL; view.cursor_visible = 0;
         text(0, 1, "text over a scaled wallpaper", 0xffffff, 0, 0);
         for (k = 0; k < 4; ++k) {
             image(0, 3 + k * 50, 5, -1073741825, 0);
