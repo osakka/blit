@@ -323,7 +323,7 @@ backend_independent() {
     input_identity_gate.sh|pointer_curve_gate.sh|audio_control_gate.sh|\
     evdev_char_gate.sh|native_vt_kernel_gate.sh|vt_watchdog_report_gate.sh|\
     touchpad_gate.sh|motion_trail_gate.rb|graphics_band_gate.rb|\
-    kms_compose_gate.sh|gles_compose_gate.sh|glyph_view_render_gate.sh|cell_face_render_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
+    kms_compose_gate.sh|kms_present_gate.sh|gles_compose_gate.sh|glyph_view_render_gate.sh|cell_face_render_gate.sh|icon_transition_gate.sh|arabic_screen_gate.sh|pointer_art_gate.sh|\
     kms_graphics_clip_gate.sh|kms_hotplug_cycles.rb|kms_pointer_phase_gate.rb|\
     surface_damage_gate.sh|input_record_gate.sh|dead_code_gate.sh|kms_hotplug_gate.rb|display_layout_gate.rb|\
     glyph_edge_sweep_gate.rb) return 0 ;;
@@ -613,6 +613,7 @@ suite_renderer() {
     run_gate session_limit_gate.rb ruby tools/tests/session_limit_gate.rb
     run_gate compositor_log_cap_gate.sh sh tools/tests/compositor_log_cap_gate.sh
     run_gate kms_compose_gate.sh "$ROOT"/tools/tests/kms_compose_gate.sh
+    run_gate kms_present_gate.sh "$ROOT"/tools/tests/kms_present_gate.sh
     run_gate gles_compositor_gate.rb ruby "$ROOT/tools/tests/gles_compositor_gate.rb"
     run_gate gles_compose_gate.sh sh "$ROOT/tools/tests/gles_compose_gate.sh"
     # ADR 0245 phase 2b: a user set's codepoint drawn only in its uid's view,
