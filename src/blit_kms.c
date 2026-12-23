@@ -69,6 +69,9 @@ typedef struct {
     uint32_t pitch;
     uint64_t size;
     void *map;
+    /* One byte a row: set where this buffer no longer shows the RAM scene
+       (#235). NULL: not kept, every row is copied. */
+    unsigned char *stale;
 } KmsBuffer;
 
 typedef struct KmsGlesResources KmsGlesResources;
@@ -486,6 +489,8 @@ static int make_buffer(int fd, KmsOutput *output, KmsBuffer *buffer)
         return -1;
     }
     memset(buffer->map, 0, buffer->size);
+    buffer->stale = malloc(output->mode.vdisplay);
+    if (buffer->stale != NULL) memset(buffer->stale, 1, output->mode.vdisplay);
     return 0;
 }
 
@@ -493,6 +498,7 @@ static void free_buffer(int fd, KmsBuffer *buffer)
 {
     struct drm_mode_destroy_dumb destroy;
     if (buffer->map != NULL) munmap(buffer->map, buffer->size);
+    free(buffer->stale);
     if (buffer->fb != 0) drmModeRmFB(fd, buffer->fb);
     memset(&destroy, 0, sizeof(destroy));
     destroy.handle = buffer->handle;
@@ -542,14 +548,25 @@ static int ensure_scene_buffer(KmsOutput *output)
         return 0;
     }
     output->scene_size = output->back.size;
+    output->cpu_scene_stale = 1;    /* an empty one */
     return 1;
 }
 
-/* ADR 0204: a logical area drawn while composing a zoomed output. */
-static void zoom_note_dirty(KmsOutput *output, int x0, int y0, int x1, int y1)
+/* An area of the output's picture was drawn: every write to it says so here.
+   While a zoomed output's views are composed (ADR 0204) the area is logical,
+   and gathered to be enlarged; otherwise its rows are to be copied to both
+   scanout buffers, each when it is next drawn to. */
+static void note_drawn(KmsOutput *output, int x0, int y0, int x1, int y1)
 {
-    if (!output->zoom_tracking || x1 <= x0 || y1 <= y0)
+    if (y0 < 0) y0 = 0;
+    if (y1 > output->mode.vdisplay) y1 = output->mode.vdisplay;
+    if (x1 <= x0 || y1 <= y0)
         return;
+    if (!output->zoom_tracking) {
+        if (output->front.stale != NULL) memset(output->front.stale + y0, 1, (size_t)(y1 - y0));
+        if (output->back.stale != NULL) memset(output->back.stale + y0, 1, (size_t)(y1 - y0));
+        return;
+    }
     if (x0 < output->zoom_dirty_x0) output->zoom_dirty_x0 = x0;
     if (y0 < output->zoom_dirty_y0) output->zoom_dirty_y0 = y0;
     if (x1 > output->zoom_dirty_x1) output->zoom_dirty_x1 = x1;
@@ -576,18 +593,24 @@ static void zoom_physical_rect(const KmsOutput *output, int *x, int *y, int *wid
     *height = y1 - y0;
 }
 
+/* The rows of the scene the back buffer does not show yet. */
 static void copy_scene_to_back(KmsOutput *output)
 {
     int row;
 
     if (output == NULL || output->scene == NULL || output->back.map == NULL)
         return;
-    for (row = 0; row < output->mode.vdisplay; ++row)
+    for (row = 0; row < output->mode.vdisplay; ++row) {
+        if (output->back.stale != NULL) {
+            if (!output->back.stale[row]) continue;
+            output->back.stale[row] = 0;
+        }
         memcpy((unsigned char *)output->back.map +
                    (size_t)row * output->back.pitch,
                (const unsigned char *)output->scene +
                    (size_t)row * output->back.pitch,
                (size_t)output->mode.hdisplay * sizeof(uint32_t));
+    }
 }
 
 /* ADR 0204: whether this output is zoomed, its logical size and column
@@ -637,6 +660,7 @@ static void zoom_enlarge(KmsOutput *output, void *physical, int x, int y, int wi
     if (y < 0) { height += y; y = 0; }
     if (x + width > output->mode.hdisplay) width = output->mode.hdisplay - x;
     if (y + height > output->mode.vdisplay) height = output->mode.vdisplay - y;
+    note_drawn(output, x, y, x + width, y + height);
     for (row = y; row < y + height && width > 0; ++row) {
         uint32_t *to = (uint32_t *)((unsigned char *)physical + (size_t)row * output->back.pitch);
         const uint32_t *from;
@@ -667,7 +691,7 @@ static void fill_rect(KmsOutput *output, int x, int y, int width, int height,
     if (last_x > output->mode.hdisplay) last_x = output->mode.hdisplay;
     if (last_y > output->mode.vdisplay) last_y = output->mode.vdisplay;
     if (first_x >= last_x || first_y >= last_y) return;
-    zoom_note_dirty(output, first_x, first_y, last_x, last_y);
+    note_drawn(output, first_x, first_y, last_x, last_y);
     for (row = first_y; row < last_y; ++row) {
         uint32_t *pixels = (uint32_t *)((unsigned char *)output->back.map +
                                         row * output->back.pitch);
@@ -714,10 +738,10 @@ static void blend_rect(KmsOutput *output, int x, int y, int width, int height,
     }
     if (alpha == 0U)
         return;
-    zoom_note_dirty(output, first_x, first_y, last_x, last_y);
     if (last_x > output->mode.hdisplay) last_x = output->mode.hdisplay;
     if (last_y > output->mode.vdisplay) last_y = output->mode.vdisplay;
     if (first_x >= last_x || first_y >= last_y) return;
+    note_drawn(output, first_x, first_y, last_x, last_y);
     for (row = first_y; row < last_y; ++row) {
         uint32_t *pixels = (uint32_t *)((unsigned char *)output->back.map +
                                         row * output->back.pitch);
@@ -865,7 +889,10 @@ static void save_under(KmsOutput *output, int x, int y, int width, int height)
 static void restore_under(KmsOutput *output)
 {
     int i, row;
-    for (i = 0; i < output->under_count; ++i)
+    for (i = 0; i < output->under_count; ++i) {
+        note_drawn(output, output->under_rect[i].x, output->under_rect[i].y,
+                   output->under_rect[i].x + output->under_rect[i].width,
+                   output->under_rect[i].y + output->under_rect[i].height);
         for (row = 0; row < output->under_rect[i].height; ++row)
             memcpy((unsigned char *)output->back.map +
                        (size_t)(output->under_rect[i].y + row) * output->back.pitch +
@@ -873,6 +900,7 @@ static void restore_under(KmsOutput *output)
                    (const unsigned char *)output->under + output->under_rect[i].offset +
                        (size_t)row * (size_t)output->under_rect[i].width * 4,
                    (size_t)output->under_rect[i].width * 4);
+    }
     output->under_count = 0;
     output->under_used = 0;
 }
@@ -891,6 +919,7 @@ static void draw_kms_hud(KmsOutput *output, const BlitKmsHud *hud)
     int x1 = hud->x + hud->width, y1 = hud->y + hud->height, x, y, made = 0, next = 0;
     if (x1 > output->mode.hdisplay) x1 = output->mode.hdisplay;
     if (y1 > output->mode.vdisplay) y1 = output->mode.vdisplay;
+    note_drawn(output, x0, y0, x1, y1);
     for (y = y0; y < y1; ++y) {
         uint32_t *row = (uint32_t *)((unsigned char *)output->back.map +
                                      (size_t)y * output->back.pitch);
@@ -992,6 +1021,10 @@ static void draw_cell_raster(KmsOutput *output, const BlitFont *font,
 {
     int row, column;
     if (trim > 0 && raster->format == BLIT_RASTER_RGBA_PREMULTIPLIED) return;
+    /* Not only the cell: ink may overhang it, and a slant move it. */
+    note_drawn(output, x + raster->ink_offset_x - ch, y + raster->ink_offset_y,
+               x + raster->ink_offset_x + raster->width + ch,
+               y + raster->ink_offset_y + raster->height);
     for (row = 0; row < raster->height; ++row) {
         int py = y + row + raster->ink_offset_y;
         uint32_t *pixels;
@@ -1034,6 +1067,7 @@ static void draw_glyph(KmsOutput *output, const BlitFont *font,
         if (trim >= cw) return;
         cw -= trim;
     }
+    note_drawn(output, x - ch, y, x + cw + ch, y + ch);
     /* The unscaled fast path writes without a per-pixel bounds test, which a
        slant's overhang would break; a slanted glyph takes the general path. */
     if (!output->glyph_clip_active && lean == 0 && trim == 0 && font != NULL && font->data != NULL &&
@@ -1563,13 +1597,13 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
     /* ADR 0245: the session's view while its cells are drawn; off again at
        the end (effects:), the only way out from here. */
     output->glyph_view = view->glyph_view;
-    zoom_note_dirty(output, clip_x0, clip_y0, clip_x1, clip_y1);
     output->info.drawn_cells += (unsigned long long)(last_column-first_column) *
                                  (last_row-first_row);
     /* The terminal's default background is the floor of the view, not a quad
        drawn over whatever is below it: a cell that resolves to the default
        colour is transparent to an image under the text, and an explicit
-       colour -- explicit black included -- is opaque. */
+       colour -- explicit black included -- is opaque. It covers the whole
+       clip, so it is also what says this area was drawn. */
     fill_rect(output, clip_x0, clip_y0, clip_x1 - clip_x0,
               clip_y1 - clip_y0, floor_colour);
     if (view->graphics != NULL) {
@@ -2102,6 +2136,9 @@ static void restore_pointer_background(KmsOutput *output)
 
     if (output == NULL || !output->pointer_background_valid)
         return;
+    note_drawn(output, output->pointer_background_x, output->pointer_background_y,
+               output->pointer_background_x + output->pointer_background_width,
+               output->pointer_background_y + output->pointer_background_height);
     for (row = 0; row < output->pointer_background_height; ++row) {
         unsigned char *destination =
             (unsigned char *)output->back.map +
@@ -2126,6 +2163,7 @@ static void prepare_repaint_buffer(KmsOutput *output, int full_redraw,
 {
     if (full_redraw) {
         memset(output->back.map, 0, output->back.size);
+        note_drawn(output, 0, 0, output->mode.hdisplay, output->mode.vdisplay);
         output->pointer_background_valid = 0;
     } else {
         if (!render_scene)
@@ -2382,6 +2420,8 @@ static int kms_gles_frame(BlitKms *kms, KmsOutput *output)
             kms_gles_detach(kms, output, "GLES readback failed");
             return -1;
         }
+        if (output->back.stale != NULL)     /* GLES's rendering of it, not the scene */
+            memset(output->back.stale, 1, output->mode.vdisplay);
         ++output->info.gles_frames;
         output->info.gles_uploaded_rows =
             blit_gles_uploaded_rows(output->gles_target);
@@ -2505,6 +2545,8 @@ int blit_kms_resume(BlitKms *kms)
         output->pointer_state_valid = 0;
         output->pointer_background_valid = 0;
         output->under_count = 0;
+        /* What the buffers held may be gone too. */
+        note_drawn(output, 0, 0, output->mode.hdisplay, output->mode.vdisplay);
     }
     kms->suspended = 0;
     return 0;
@@ -3071,6 +3113,7 @@ static void draw_pointer(const BlitKms *kms, KmsOutput *output, float pointer_x,
     if (kms->pointer_art) {
         const BlitPointerArt *art = kms->pointer_art;
         int px, py;
+        note_drawn(output, x, y, x + art->width, y + art->height);
         for (py=0; py<art->height; ++py) for (px=0; px<art->width; ++px) {
             int dx=x+px, dy=y+py;
             uint32_t *pixel;

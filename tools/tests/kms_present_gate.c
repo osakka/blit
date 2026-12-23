@@ -137,8 +137,134 @@ static void refused(const char *what, uint32_t before, void *front, unsigned lon
     check(!(submitted & 1) && output->front.map == front && shown(1) == 0x778899, text);
 }
 
-int main(void)
+static unsigned int next_random(unsigned int below)
 {
+    static unsigned long long state = 88172645463325252ULL;
+    state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+    return (unsigned int)(state >> 20) % below;
+}
+
+/* A smooth font: a solid cell, as the raster reaches the compositor. */
+static int solid_get(void *state, uint32_t codepoint, int columns, int pen, int bold, int face,
+                     const BlitGlyphView *view, BlitRasterGlyph *glyph)
+{
+    (void)state; (void)codepoint; (void)pen; (void)bold; (void)face; (void)view;
+    memset(glyph, 0, sizeof(*glyph));
+    glyph->width = 8 * columns; glyph->height = 16;
+    return 1;
+}
+
+static uint32_t solid_blend(const BlitRasterGlyph *glyph, int column, int row, uint32_t colour, uint32_t under)
+{
+    (void)glyph; (void)column; (void)row; (void)under;
+    return colour;
+}
+
+/* #235: only rows drawn since a buffer was last shown are copied to it. After
+   any frame the CPU composed, what is on screen is the RAM scene, every row:
+   a writer that does not say what it drew leaves old rows behind. */
+static void every_row_gate(BlitFont *font, int rounds)
+{
+    static unsigned char stale[OUTPUTS][2][H], panel[40 * 20 * 4];
+    static BlitPointerArt art;
+    BlitPointerConfig config = blit_pointer_default();
+    BlitKmsHud huds[OUTPUTS];
+    BlitKmsOverlay overlays[OUTPUTS];
+    unsigned long long whole = 0, copied = 0, visual = 1;
+    int round, step, i, k, compared = 0;
+    for (round = 0; round < rounds; ++round) {
+        start();
+        kms.font = font;
+        for (i = 0; i < OUTPUTS; ++i) {
+            KmsOutput *output = &kms.outputs[i];
+            memset(stale[i], 1, sizeof(stale[i]));
+            output->front.stale = stale[i][0]; output->back.stale = stale[i][1];
+            output->zoom = next_random(3) ? 100 : 101 + next_random(120);
+            memset(memory[i], 0x5a, sizeof(memory[i]));     /* nobody's picture */
+        }
+        if (next_random(4)) {
+            config.size = 16 + next_random(48); config.shadow = next_random(2);
+            blit_pointer_build(&art, config); blit_kms_set_pointer_art(&kms, &art);
+        }
+        for (k = 0; k < COLS * ROWS; ++k) {
+            codepoints[k] = next_random(4) ? 33 + next_random(90) : 0x2588; foreground[k] = 1 + next_random(0xffffff);
+            background[k] = next_random(3) ? 0 : 1 + next_random(0xffffff);
+            /* Pressed (SGR 51:7) draws its glyph a pixel low: out of its row. */
+            attributes[k] = next_random(3) ? 0 : next_random(2) ? 1U << next_random(4) :
+                KMS_ATTR_FRAMED | 6U << 12;
+        }
+        for (step = 0; step < 40; ++step) {
+            int hold = next_random(8) == 0, before[OUTPUTS], drawn;
+            if (next_random(4)) complete();
+            fail_crtc = next_random(60) ? 0 : 40 + next_random(OUTPUTS);
+            for (i = 0; i < OUTPUTS; ++i) {
+                views[i].synchronized = next_random(10) == 0;
+                views[i].cursor_visible = next_random(2);
+                views[i].cursor_x = next_random(COLS); views[i].cursor_y = next_random(ROWS - 1);
+                views[i].effect_width = W; views[i].effect_height = H;
+                if (next_random(20) == 0) views[i].effects.value[BLIT_EFFECT_SCANLINES] = next_random(80);
+                if (next_random(2)) {
+                    k = next_random(COLS * views[i].rows);
+                    codepoints[k] = next_random(4) ? 33 + next_random(90) : 0x2588;
+                    ++views[i].surface_revision;
+                    views[i].damage_valid = next_random(6) != 0;
+                    views[i].damage_x = k % COLS; views[i].damage_y = k / COLS;
+                    views[i].damage_width = views[i].damage_height = 1;
+                }
+                if (next_random(60) == 0) kms.outputs[i].cpu_scene_stale = 1;
+                memset(&huds[i], 0, sizeof(huds[i])); memset(&overlays[i], 0, sizeof(overlays[i]));
+                huds[i].display_id = overlays[i].display_id = 90 + i;
+                huds[i].x = 5; huds[i].y = 4; huds[i].width = 40; huds[i].height = 20;
+                huds[i].rgba = panel; huds[i].revision = 1 + step / 5; huds[i].translucent = round & 1;
+                overlays[i].x = i * W + 10 + next_random(9); overlays[i].y = next_random(40);
+                overlays[i].width = 30; overlays[i].height = 20;
+                overlays[i].color = 0x304050; overlays[i].opacity = next_random(2) ? 50 : 100;
+            }
+            if (step % 5 == 0) for (k = 0; k < (int)sizeof(panel); ++k) panel[k] = (unsigned char)next_random(256);
+            blit_kms_set_hud(&kms, huds, round % 3);
+            if (next_random(30) == 0 && !kms.outputs[0].flip_pending && !kms.outputs[1].flip_pending) {
+                blit_kms_suspend(&kms);
+                for (i = 0; i < OUTPUTS; ++i) memset(memory[i], 0x33, sizeof(memory[i]));
+                blit_kms_resume(&kms);
+            }
+            /* A shorter view leaves the rest of the output cleared. */
+            if (next_random(15) == 0) {
+                i = next_random(OUTPUTS);
+                views[i].rows = ROWS - next_random(2);
+                ++views[i].surface_revision; ++visual;
+            }
+            for (i = 0; i < OUTPUTS; ++i) before[i] = (int)kms.outputs[i].info.present_calls;
+            submitted = deferred = 0;
+            gate_load(&views[0]); views[1].grid = views[0].grid;
+            blit_kms_present(&kms, views, OUTPUTS, (float)next_random(2 * W + 40) - 20,
+                             (float)next_random(H + 20) - 10, next_random(6) != 0, 3, overlays,
+                             next_random(4) ? OUTPUTS : 0, visual, hold, 0, &submitted, &deferred);
+            for (i = 0; i < OUTPUTS; ++i) {
+                KmsOutput *output = &kms.outputs[i];
+                if (!(submitted & (1U << i)) || output->info.present_calls == before[i]) continue;
+                ++compared;
+                for (k = 0, drawn = 0; k < H; ++k) {
+                    drawn += output->back.stale[k];
+                    if (memcmp((unsigned char *)output->front.map + k * W * 4,
+                               (unsigned char *)output->scene + k * W * 4, W * 4) != 0) {
+                        fprintf(stderr, "KMS_PRESENT_FAIL row %d on screen is not the scene's "
+                                "(round=%d step=%d output=%d zoom=%d hold=%d)\n", k, round, step, i,
+                                output->zoom, hold);
+                        exit(1);
+                    }
+                }
+                whole += H; copied += drawn;
+            }
+        }
+        for (i = 0; i < OUTPUTS; ++i) { free(kms.outputs[i].zoom_scene); kms.outputs[i].zoom_scene = NULL; }
+    }
+    check(compared > rounds * 20, "too few frames were compared");
+    check(copied < whole, "every row is still copied");
+}
+
+int main(int argc, char **argv)
+{
+    static BlitFont pixel_font, smooth_font;
     KmsOutput *first = &kms.outputs[0];
     void *front;
     unsigned long long calls, repaints;
@@ -239,7 +365,13 @@ int main(void)
           "resumed by modeset, in full");
     for (i = 0; i < W * H; ++i)
         if (((uint32_t *)first->front.map)[i] != 0x445566) fail("a pixel of the other console is left");
+    check(argc > 1 && blit_font_load_path(&pixel_font, argv[1]) >= 0, "no font");
+    smooth_font.raster_state = &smooth_font;
+    smooth_font.raster_get = solid_get; smooth_font.raster_blend = solid_blend;
+    smooth_font.raster_cell_width = 8; smooth_font.raster_cell_height = 16;
+    every_row_gate(&pixel_font, 60);
+    every_row_gate(&smooth_font, 60);
     puts("KMS_PRESENT_PASS deferred=kept refused=flip,modeset,cookie async=retried "
-         "timeout=recovered held_stale=not_composed resume=whole");
+         "timeout=recovered held_stale=not_composed resume=whole rows=as_scene");
     return 0;
 }

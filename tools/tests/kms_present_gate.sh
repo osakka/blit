@@ -10,4 +10,4 @@ libs=$("$ROOT/tools/build-flags.sh" --libs drm zlib)
 tcc -O2 -std=c99 $cflags \
     "$ROOT/tools/tests/kms_present_gate.c" "$ROOT/src/blit_font.c" \
     $libs -o "$bin"
-"$bin"
+"$bin" "$ROOT/assets/fonts/Blit-Terminus16.psf"
