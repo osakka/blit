@@ -2779,6 +2779,608 @@ void blit_kms_set_hud(BlitKms *kms, const BlitKmsHud *huds, int count)
     kms->hud_count = count;
 }
 
+/* One blit_kms_present call, as its outputs see it. */
+typedef struct {
+    const BlitKmsSurfaceView *views;
+    int view_count;
+    const BlitKmsOverlay *overlays;
+    int overlay_count;
+    /* Where the pointer's picture starts: its position less its hotspot. */
+    float x, y, hotspot_x, hotspot_y;
+    int pointer_visible;
+    unsigned long long visual_revision;
+    int hold_scene;
+    int capture;
+    uint32_t output_mask, screenshot_output_mask;
+    uint32_t *submitted, *deferred;     /* either may be NULL */
+} KmsPresentRequest;
+
+/* One output's frame, from the decision to draw it to its submission. */
+typedef struct {
+    const BlitKmsHud *hud;
+    float pointer_x, pointer_y;         /* request's, placed on a zoomed output */
+    int pointer_changed, pointer_affects;
+    int full_redraw;
+    int view_count;                     /* the views on this output */
+    int modeset;
+    int trace;
+    long long started, draw_started, flip_started;
+} KmsFrame;
+
+/* Whether the output at `index` is to be drawn now, and what about it changed.
+   An output waiting for its flip is deferred. */
+static int kms_frame_due(BlitKms *kms, KmsOutput *output, int index,
+                         const KmsPresentRequest *request, KmsFrame *frame)
+{
+    int view_index, output_changed, animated_only, hud_only;
+    /* ADR 0203: what changed, for why this frame is presented. */
+    int scene_changed = 0, pictures_changed = 0, reason_counted = 0;
+    /* ADR 0204: the pointer's position is logical; on a zoomed output it
+       is drawn at its normal size where that position shows, so here it
+       is offset from the output in physical pixels, hotspot kept. */
+    frame->pointer_x = request->x;
+    frame->pointer_y = request->y;
+    if (output->zoom > 100) {
+        frame->pointer_x = output->info.x + (request->x + request->hotspot_x - output->info.x) *
+            (float)output->zoom / 100.0f - request->hotspot_x;
+        frame->pointer_y = output->info.y + (request->y + request->hotspot_y - output->info.y) *
+            (float)output->zoom / 100.0f - request->hotspot_y;
+    }
+    output->pointer_width = kms->pointer_art ? kms->pointer_art->width : 12;
+    output->pointer_height = kms->pointer_art ? kms->pointer_art->height : 18;
+    if (output->info.presentation_state == BLIT_KMS_PRESENTATION_FAILED)
+        return 0;
+    if (!(request->output_mask & (1U << index)))
+        return 0;
+    frame->pointer_changed = !output->pointer_state_valid ||
+        output->previous_pointer_x != frame->pointer_x ||
+        output->previous_pointer_y != frame->pointer_y ||
+        output->previous_pointer_visible != request->pointer_visible;
+    frame->pointer_affects = frame->pointer_changed &&
+        (previous_pointer_intersects_output(output) ||
+         pointer_intersects_output(output, frame->pointer_x, frame->pointer_y,
+                                   request->pointer_visible));
+    if (frame->pointer_affects)
+        ++output->info.pointer_change_requests;
+    /* A scene fence permits only cursor composition over an already
+       committed buffer. No first frame or invalidated cache is safe. */
+    if (request->hold_scene && !output->initialized) {
+        if (frame->pointer_affects)
+            ++output->info.pointer_frame_deferred;
+        return 0;
+    }
+    frame->started = kms_now_us();
+    frame->hud = output_hud(kms, output);
+    frame->full_redraw = !output->initialized ||
+        output->last_visual_revision != request->visual_revision ||
+        !output_hud_in_place(output, frame->hud);
+    for (view_index = 0; view_index < request->view_count; ++view_index)
+        if (request->views[view_index].display_id == output->info.id)
+            ++frame->view_count;
+    if (frame->view_count != output->last_view_count)
+        frame->full_redraw = 1;
+    output_changed = frame->full_redraw ||
+        (request->capture && !(kms->screenshot_done_mask & (1U << index))) ||
+        (request->screenshot_output_mask & (1U << index)) != 0 ||
+        frame->pointer_affects;
+    /* An animated effect due on this output: presented with the scene as
+       it is (ADR 0188). Counted only when nothing else asked for it. */
+    animated_only = !output_changed && (kms->animation_mask & (1U << index)) != 0;
+    /* ADR 0203: the panel changed and nothing else did; counted apart,
+       so the frame rate it shows leaves its own frames out. */
+    hud_only = !output_changed && !request->hold_scene && frame->hud != NULL &&
+        frame->hud->revision != output->hud_revision;
+    /* Inspect scene changes even when pointer/capture work has already
+       scheduled this output. Relocation must clear the old bounds. */
+    for (view_index = 0; !request->hold_scene && view_index < request->view_count; ++view_index) {
+        if (request->views[view_index].display_id != output->info.id ||
+            request->views[view_index].synchronized)
+            continue;
+        if (!output_view_unchanged(output, &request->views[view_index])) {
+            if (output_view_origin_changed(output, &request->views[view_index]))
+                frame->full_redraw = 1;
+            output_changed = 1;
+            scene_changed = 1;
+            if (!output_graphics_unchanged(output, &request->views[view_index]))
+                pictures_changed = 1;
+        }
+    }
+    /* A page-flipped buffer is owned by the CRTC until its event arrives.
+       Do not block the gateway waiting for it: leave this output intact
+       and retry it after the main loop services the DRM event. */
+    if (output->flip_pending && getenv("BLIT_KMS_MODESET") == NULL &&
+        !output->modeset_fallback) {
+        if (frame->pointer_affects)
+            ++output->info.pointer_frame_deferred;
+        if (request->deferred != NULL)
+            *request->deferred |= 1U << index;
+        return 0;
+    }
+    /* A render request can be generated by a PTY or control event that
+       does not alter this output.  Do not submit a page flip in that
+       case: page flips are not a heartbeat, and repeatedly submitting
+       unchanged buffers makes a slow KMS driver look hung while wasting
+       a CPU and event slot on every display. */
+    if (animated_only && !output_changed) {
+        output_changed = 1;
+        reason_counted = 1;
+        ++output->info.effects_animation_frames;
+    }
+    if (hud_only && !output_changed) {
+        output_changed = 1;
+        reason_counted = 1;
+        ++output->info.hud_frames;
+    }
+    kms->animation_mask &= ~(1U << index);
+    if (!output_changed)
+        return 0;
+    /* One reason a frame, the first that applies: an animation tick or
+       the panel (above), new picture pixels, the pointer alone, changed
+       cells. Frames for anything else -- a full redraw, a capture -- are
+       the rest of present_calls. */
+    if (!reason_counted && pictures_changed)
+        ++output->info.picture_frames;
+    else if (!reason_counted && frame->pointer_affects && !scene_changed && !frame->full_redraw)
+        ++output->info.pointer_frames;
+    else if (!reason_counted && scene_changed && !frame->full_redraw)
+        ++output->info.text_frames;
+    if (request->hold_scene)
+        frame->full_redraw = 0;
+    /* A timeout requests one recovery modeset.  It must not turn the
+       normal frame path into a modeset-per-frame loop: that produces
+       visible blanking and can make a slow KMS driver appear frozen. */
+    frame->modeset = getenv("BLIT_KMS_MODESET") != NULL ||
+        output->modeset_fallback;
+    if (frame->modeset)
+        output->flip_pending = 0;
+    return 1;
+}
+
+/* One view, drawn into the scene over the cells that changed, the pointer's old
+   and new places and its moved pictures; all of it in a full redraw. */
+static void kms_compose_view(BlitKms *kms, KmsOutput *output, const KmsPresentRequest *request,
+                             const KmsFrame *frame, const BlitKmsSurfaceView *view, int zoomed)
+{
+    BlitKmsSurfaceView draw = *view;
+    int pointer_damage = 0;
+    int graphics_view_changed = 0;
+    /* Hold the last presented pixels.  They are already in this
+       buffer: a non-full frame is rebuilt from the front buffer
+       above, so leaving the view undrawn preserves it.  A genuine
+       full redraw started from a cleared buffer and has nothing
+       left to hold, so the current cells are drawn -- one tear
+       rather than a hole. */
+    if (view->synchronized && !frame->full_redraw)
+        return;
+    if (view->synchronized &&
+        view->synchronized_drawn != NULL)
+        *view->synchronized_drawn = 1;
+    /* A zoomed output's pointer is outside the logical scene. */
+    if (frame->pointer_changed && !zoomed) {
+        int pointer_x0 = 0, pointer_y0 = 0;
+        int pointer_width = 0, pointer_height = 0;
+        include_pointer_damage(output, view,
+                               output->previous_pointer_x,
+                               output->previous_pointer_y,
+                               output->previous_pointer_visible,
+                               output->previous_pointer_width,
+                               output->previous_pointer_height,
+                               &pointer_damage, &pointer_x0,
+                               &pointer_y0, &pointer_width,
+                               &pointer_height);
+        include_pointer_damage(output, view,
+                               frame->pointer_x, frame->pointer_y,
+                               request->pointer_visible, output->pointer_width,
+                               output->pointer_height, &pointer_damage,
+                               &pointer_x0, &pointer_y0,
+                               &pointer_width, &pointer_height);
+        if (pointer_damage)
+            include_cell_damage(&draw.damage_valid,
+                                &draw.damage_x, &draw.damage_y,
+                                &draw.damage_width,
+                                &draw.damage_height, pointer_x0,
+                                pointer_y0, pointer_width,
+                                pointer_height);
+    }
+    if (pointer_damage) draw.damage_valid = 1;
+    /* The server supplies complete old/new descriptor damage.
+       Unknown callers retain the conservative union of all old
+       and current graphics; never trust a partial cell-only
+       rectangle to cover a graphics deletion by itself. */
+    graphics_view_changed = !frame->full_redraw &&
+        !output_graphics_unchanged(output, view);
+    if (graphics_view_changed && !view->graphics_damage_complete) {
+        int current_x;
+        int current_y;
+        int current_width;
+        int current_height;
+        int previous_x;
+        int previous_y;
+        int previous_width;
+        int previous_height;
+        int bounds_valid = 0;
+        if (graphics_bounds_for_view(view,
+                                     &current_x, &current_y,
+                                     &current_width,
+                                     &current_height)) {
+            include_cell_damage(&draw.damage_valid,
+                                &draw.damage_x, &draw.damage_y,
+                                &draw.damage_width,
+                                &draw.damage_height, current_x,
+                                current_y, current_width,
+                                current_height);
+            bounds_valid = 1;
+        }
+        if (output_previous_graphics_bounds(
+                output, view, &previous_x,
+                &previous_y, &previous_width, &previous_height)) {
+            include_cell_damage(&draw.damage_valid,
+                                &draw.damage_x, &draw.damage_y,
+                                &draw.damage_width,
+                                &draw.damage_height, previous_x,
+                                previous_y, previous_width,
+                                previous_height);
+            bounds_valid = 1;
+        }
+        /* If a scene mutation cannot be bounded, preserve the
+           old correctness contract and repaint the whole view. */
+        if (!bounds_valid) {
+            draw.damage_valid = 1;
+            draw.damage_x = 0;
+            draw.damage_y = 0;
+            draw.damage_width = draw.columns;
+            draw.damage_height = draw.rows;
+        }
+    }
+    if (!frame->full_redraw && output_view_unchanged(output,
+                                               view) &&
+        !pointer_damage)
+        return;
+    if (pointer_damage) draw.damage_valid = 1;
+    if (!frame->full_redraw && (view->damage_valid ||
+                         graphics_view_changed)) {
+        int damage_x = draw.damage_x;
+        int damage_y = draw.damage_y;
+        int damage_right = damage_x + draw.damage_width;
+        int damage_bottom = damage_y + draw.damage_height;
+        int cw = view->cell_width > 0 ?
+            view->cell_width : KMS_FONT_W;
+        int ch = view->cell_height > 0 ?
+            view->cell_height : KMS_FONT_H;
+        if (!draw.damage_valid) {
+            damage_x = view->damage_x;
+            damage_y = view->damage_y;
+            damage_right = damage_x + view->damage_width;
+            damage_bottom = damage_y + view->damage_height;
+        }
+        fill_rect(output,
+                  view->origin_x + damage_x * cw,
+                  view->origin_y + damage_y * ch,
+                  (damage_right - damage_x) * cw,
+                  (damage_bottom - damage_y) * ch, 0);
+    }
+    if (frame->full_redraw)
+        draw.damage_valid = 0;
+    draw_view(output, kms->font, kms->wide_font, &draw);
+}
+
+static void draw_pointer(const BlitKms *kms, KmsOutput *output, float pointer_x, float pointer_y)
+{
+    int x = (int)pointer_x - output->info.x;
+    int y = (int)pointer_y - output->info.y;
+    if (kms->pointer_art) {
+        const BlitPointerArt *art = kms->pointer_art;
+        int px, py;
+        for (py=0; py<art->height; ++py) for (px=0; px<art->width; ++px) {
+            int dx=x+px, dy=y+py;
+            uint32_t *pixel;
+            const unsigned char *rgba;
+            if (dx<0 || dy<0 || dx>=output->mode.hdisplay || dy>=output->mode.vdisplay) continue;
+            rgba=art->rgba+(py*art->width+px)*4;
+            if (!rgba[3]) continue;
+            pixel=(uint32_t *)((unsigned char *)output->back.map+(size_t)dy*output->back.pitch)+dx;
+            *pixel=blit_pointer_blend(*pixel,rgba);
+        }
+    } else {
+        fill_rect(output, x, y, 2, 18, 0xffffffU);
+        fill_rect(output, x, y, 12, 2, 0xffffffU);
+    }
+}
+
+/* The frame composed by the CPU, in the RAM scene where there is one, and
+   copied to the back buffer. */
+static void kms_compose_cpu(BlitKms *kms, KmsOutput *output, const KmsPresentRequest *request,
+                            KmsFrame *frame, int render_scene)
+{
+    void *scanout_map = output->back.map;
+    int physical_width = output->mode.hdisplay, physical_height = output->mode.vdisplay;
+    int view_index, zoomed;
+    if (render_scene)
+        output->back.map = output->scene;
+    /* ADR 0204: a zoomed output's views are composed at the logical
+       size and enlarged into this scene; the panel, the overlays'
+       place and the pointer stay physical. */
+    zoomed = render_scene && zoom_ready(output);
+    if (frame->trace)
+        fprintf(stderr, "blit: KMS phase connector=%u wait_us=%lld\n",
+                output->connector, kms_now_us() - frame->started);
+    /* Fallback for an allocation failure: preserve the complete
+       displayed scene before applying smaller damage. The pointer
+       background is restored for every non-full repaint, not only when
+       the pointer moved; terminal damage can otherwise preserve a
+       pointer-shaped hole in the scene cache. */
+    if (frame->full_redraw)
+        ++output->info.full_repaints;
+    prepare_repaint_buffer(output, frame->full_redraw, render_scene);
+    /* A held scene keeps its panel and overlays as drawn, and what was
+       under them. */
+    if (frame->full_redraw)
+        output->under_count = 0;
+    else if (!request->hold_scene)
+        restore_under(output);
+    if (zoomed && !request->hold_scene) {
+        output->back.map = output->zoom_scene;
+        output->mode.hdisplay = (uint16_t)output->zoom_width;
+        output->mode.vdisplay = (uint16_t)output->zoom_height;
+        if (frame->full_redraw)
+            memset(output->zoom_scene, 0, output->zoom_scene_size);
+        output->zoom_tracking = 1;
+        output->zoom_dirty_x0 = output->zoom_width;
+        output->zoom_dirty_y0 = output->zoom_height;
+        output->zoom_dirty_x1 = output->zoom_dirty_y1 = 0;
+    }
+    frame->draw_started = kms_now_us();
+    output->info.drawn_cells = 0;
+    output->effects_frame_us = 0;
+    for (view_index = 0; !request->hold_scene && view_index < request->view_count; ++view_index)
+        if (request->views[view_index].display_id == output->info.id)
+            kms_compose_view(kms, output, request, frame, &request->views[view_index], zoomed);
+    if (zoomed && !request->hold_scene) {
+        /* Back to the physical scene, and the logical area drawn this
+           frame enlarged into it: the whole of it after a full redraw. */
+        output->zoom_tracking = 0;
+        output->mode.hdisplay = (uint16_t)physical_width;
+        output->mode.vdisplay = (uint16_t)physical_height;
+        output->back.map = output->scene;
+        if (frame->full_redraw)
+            zoom_enlarge(output, output->scene, 0, 0, output->zoom_width,
+                         output->zoom_height);
+        else if (output->zoom_dirty_x1 > output->zoom_dirty_x0 &&
+                 output->zoom_dirty_y1 > output->zoom_dirty_y0)
+            zoom_enlarge(output, output->scene, output->zoom_dirty_x0,
+                         output->zoom_dirty_y0,
+                         output->zoom_dirty_x1 - output->zoom_dirty_x0,
+                         output->zoom_dirty_y1 - output->zoom_dirty_y0);
+    }
+    if (!request->hold_scene) {
+        /* Kept before any is drawn: they are drawn again each frame. */
+        output->under_count = 0;
+        output->under_used = 0;
+        if (frame->hud != NULL && frame->hud->translucent)
+            save_under(output, frame->hud->x, frame->hud->y, frame->hud->width, frame->hud->height);
+        draw_kms_overlays(output, request->overlays, request->overlay_count, zoomed);
+        if (frame->hud != NULL)
+            draw_kms_hud(output, frame->hud);
+    }
+    if (pointer_intersects_output(output, frame->pointer_x, frame->pointer_y, request->pointer_visible)) {
+        save_pointer_background(output, frame->pointer_x, frame->pointer_y);
+        draw_pointer(kms, output, frame->pointer_x, frame->pointer_y);
+    } else {
+        output->pointer_background_valid = 0;
+    }
+    frame->flip_started = kms_now_us();
+    output->info.draw_ms = (double)(frame->flip_started - frame->draw_started) / 1000.0;
+    output->info.effects_last_ms = (double)output->effects_frame_us / 1000.0;
+    if (output->info.effects_last_ms > output->info.effects_max_ms)
+        output->info.effects_max_ms = output->info.effects_last_ms;
+    output->info.effects_quads = 0;
+    if (render_scene) {
+        output->back.map = scanout_map;
+        copy_scene_to_back(output);
+    }
+    kms_gles_frame(kms, output);
+    output->cpu_scene_stale = 0;
+    output->info.copy_ms = (double)(kms_now_us() - frame->flip_started) / 1000.0;
+}
+
+/* 0 when there is nothing safe to show: the last frame stays. */
+static int kms_compose_frame(BlitKms *kms, KmsOutput *output, int index,
+                             const KmsPresentRequest *request, KmsFrame *frame)
+{
+    int render_scene = ensure_scene_buffer(output);
+    int gpu_composed = 0;
+    /* ADR 0181: the GPU composes this frame when it can; otherwise
+       the CPU does, and GLES uploads its result. */
+    if (output->gles_target != NULL) {
+        const char *why = kms_gles_unsupported(kms, output, request->views, request->view_count);
+        if (why == NULL) {
+            int readback = kms_gles_surfaceless() || request->capture ||
+                (request->screenshot_output_mask & (1U << index)) != 0;
+            frame->draw_started = kms_now_us();
+            output->info.drawn_cells = 0;
+            gpu_composed = kms_gles_compose(kms, output, request->views, request->view_count,
+                request->hold_scene, frame->full_redraw, request->overlays, request->overlay_count,
+                frame->pointer_x, frame->pointer_y, request->pointer_visible,
+                readback ? output->back.map : NULL) == 0;
+            if (gpu_composed && !kms_gles_surfaceless() &&
+                kms_gles_lock_scanout(kms, output) < 0)
+                gpu_composed = 0;
+            if (!gpu_composed)
+                frame->full_redraw = 1;
+        } else {
+            snprintf(output->info.gles_cpu_reason,
+                     sizeof(output->info.gles_cpu_reason), "%s", why);
+        }
+    }
+    if (gpu_composed) {
+        output->cpu_scene_stale = 1;
+        output->pointer_background_valid = 0;
+        output->under_count = 0;
+        frame->flip_started = kms_now_us();
+        output->info.draw_ms = (double)(frame->flip_started - frame->draw_started) / 1000.0;
+        output->info.copy_ms = 0;
+    } else {
+        if (output->cpu_scene_stale) {
+            /* Held content is not in the RAM scene; keep the last
+               GPU frame on screen rather than compose a hole. */
+            if (request->hold_scene) return 0;
+            frame->full_redraw = 1;
+        }
+        if (output->gles_target != NULL) {
+            ++output->info.gles_cpu_frames;
+            output->gles_scene_fresh = 1;
+        }
+    }
+    if (!gpu_composed)
+        kms_compose_cpu(kms, output, request, frame, render_scene);
+    return 1;
+}
+
+/* The back buffer given to the kernel: by modeset when asked for or recovering,
+   else by a page flip that completes later. -1 when it is refused; the output
+   is then out of use, and what it shows and has recorded stays as it was. */
+static int kms_submit_frame(BlitKms *kms, KmsOutput *output, KmsFrame *frame)
+{
+    unsigned int flags = DRM_MODE_PAGE_FLIP_EVENT;
+    int flip_result;
+    long long submit_started = kms_now_us();
+    if (frame->modeset) {
+        flip_result = drmModeSetCrtc(kms->fd, output->crtc,
+                                     output->gles_next_fb ?
+                                         output->gles_next_fb :
+                                         output->back.fb, 0, 0,
+                                     &output->connector, 1,
+                                     &output->mode);
+        if (flip_result < 0)
+            kms_gles_release_bo(kms, output, &output->gles_next_bo,
+                                &output->gles_next_fb);
+        else if (output->gles_next_bo != NULL) {
+            kms_gles_release_bo(kms, output, &output->gles_shown_bo,
+                                &output->gles_shown_fb);
+            kms_gles_release_bo(kms, output, &output->gles_pending_bo,
+                                &output->gles_pending_fb);
+            output->gles_shown_bo = output->gles_next_bo;
+            output->gles_shown_fb = output->gles_next_fb;
+            output->gles_next_bo = NULL;
+            output->gles_next_fb = 0;
+        }
+        output->info.submit_ms = (double)(kms_now_us() - submit_started) / 1000.0;
+        if (flip_result < 0) {
+            output->info.presentation_state =
+                BLIT_KMS_PRESENTATION_FAILED;
+            return -1;
+        }
+        if (output->modeset_fallback) {
+            fprintf(stderr,
+                    "blit: KMS modeset recovery complete on connector=%u; resuming page flips\n",
+                    output->connector);
+            output->modeset_fallback = 0;
+            output->info.presentation_state =
+                BLIT_KMS_PRESENTATION_PRESENTING;
+        }
+        output->generation = ++kms->generation;
+        output->flip_pending = 0;
+        output->flip_started_us = 0;
+        return 0;
+    }
+    if (getenv("BLIT_KMS_ASYNC_PAGEFLIP") != NULL)
+        flags |= DRM_MODE_PAGE_FLIP_ASYNC;
+    KmsFlipCookie *cookie = kms_flip_cookie(kms, output);
+    if (cookie == NULL) {
+        output->info.presentation_state = BLIT_KMS_PRESENTATION_FAILED;
+        return -1;
+    }
+    output->flip_done = 0;
+    {
+        uint32_t scanout_fb = output->gles_next_fb ?
+            output->gles_next_fb : output->back.fb;
+        flip_result = drmModePageFlip(kms->fd, output->crtc,
+                                      scanout_fb, flags, cookie);
+        if (flip_result < 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC))
+            flip_result = drmModePageFlip(kms->fd, output->crtc,
+                                          scanout_fb,
+                                          DRM_MODE_PAGE_FLIP_EVENT,
+                                          cookie);
+    }
+    if (flip_result < 0)
+        kms_gles_release_bo(kms, output, &output->gles_next_bo,
+                            &output->gles_next_fb);
+    else if (output->gles_next_bo != NULL) {
+        output->gles_pending_bo = output->gles_next_bo;
+        output->gles_pending_fb = output->gles_next_fb;
+        output->gles_next_bo = NULL;
+        output->gles_next_fb = 0;
+    }
+    output->info.submit_ms = (double)(kms_now_us() - submit_started) / 1000.0;
+    if (flip_result < 0) {
+        cookie->used = 0;
+        output->info.presentation_state =
+            BLIT_KMS_PRESENTATION_FAILED;
+        return -1;
+    }
+    output->flip_pending = 1;
+    output->flip_started_us = kms_now_us();
+    {
+        uint64_t sequence = 0, ns = 0;
+        output->flip_submit_sequence_valid =
+            drmCrtcGetSequence(kms->fd, output->crtc, &sequence, &ns) == 0;
+        output->flip_submit_sequence = sequence;
+        /* ns is the previous vblank, on CLOCK_MONOTONIC like kms_now_us. */
+        output->flip_submit_phase = -1;
+        if (output->flip_submit_sequence_valid && ns > 0) {
+            long long since = output->flip_started_us - (long long)(ns / 1000ULL);
+            /* A vblank between the submission and this read makes the
+               flip look submitted after it; it came just before, so it
+               counts from the vblank before that. */
+            if (since < 0 && output->info.refresh_hz >= 1.0)
+                since += (long long)(1000000.0 / output->info.refresh_hz);
+            if (since < 0) since = 0;
+            output->flip_submit_phase = since / 1000 < BLIT_KMS_FLIP_PHASE_BUCKETS - 1 ?
+                (int)(since / 1000) : BLIT_KMS_FLIP_PHASE_BUCKETS - 1;
+        }
+    }
+    return 0;
+}
+
+/* What was submitted is what this output shows: the buffers change places, and
+   the next frame is compared with this one. A held scene's views, panel and
+   damage are not in it. */
+static void kms_finish_frame(KmsOutput *output, int index, const KmsPresentRequest *request,
+                             const KmsFrame *frame)
+{
+    int view_index;
+    if (request->submitted != NULL)
+        *request->submitted |= 1U << index;
+    swap_buffers(output);
+    for (view_index = 0; !request->hold_scene && view_index < request->view_count; ++view_index)
+        if (request->views[view_index].display_id == output->info.id &&
+            request->views[view_index].damage_consumed != NULL)
+            *request->views[view_index].damage_consumed = 1;
+    output->initialized = 1;
+    if (!request->hold_scene) {
+        output->last_visual_revision = request->visual_revision;
+        remember_output_hud(output, frame->hud);
+        remember_output_views(output, request->views, request->view_count, frame->view_count);
+    }
+    if (frame->trace)
+        fprintf(stderr,
+                "blit: KMS phase connector=%u draw_us=%lld flip_us=%lld total_us=%lld\n",
+                output->connector, frame->flip_started - frame->draw_started,
+                kms_now_us() - frame->flip_started, kms_now_us() - frame->started);
+    output->info.last_present_ms = (double)(kms_now_us() - frame->started) / 1000.0;
+    if (output->info.last_present_ms > output->info.max_present_ms)
+        output->info.max_present_ms = output->info.last_present_ms;
+    ++output->info.present_calls;
+    output->pointer_state_valid = 1;
+    output->previous_pointer_x = frame->pointer_x;
+    output->previous_pointer_y = frame->pointer_y;
+    output->previous_pointer_visible = request->pointer_visible;
+    output->previous_pointer_width = output->pointer_width;
+    output->previous_pointer_height = output->pointer_height;
+    if (frame->pointer_affects)
+        ++output->info.pointer_frame_submissions;
+}
+
 int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_count,
                      float global_pointer_x, float global_pointer_y, int pointer_visible,
                      uint32_t output_mask, const BlitKmsOverlay *overlays,
@@ -2790,8 +3392,6 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
 {
     int i;
     int capture;
-    int pointer_changed;
-    int full_redraw;
     int failed = 0;
     int expected_captures = 0;
     int completed_captures = 0;
@@ -2799,6 +3399,7 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
     const char *screenshot_ready_file = getenv("BLIT_KMS_SCREENSHOT_READY_FILE");
     float hotspot_x = kms != NULL && kms->pointer_art ? (float)kms->pointer_art->hotspot_x : 0;
     float hotspot_y = kms != NULL && kms->pointer_art ? (float)kms->pointer_art->hotspot_y : 0;
+    KmsPresentRequest request;
     if (kms == NULL) return -1;
     if (kms->suspended) return 0;
     /* The canonical state/hit-testing coordinates stay at the hotspot.
@@ -2829,412 +3430,25 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
                     BLIT_KMS_PRESENTATION_FAILED)
                 ++expected_captures;
     }
+    memset(&request, 0, sizeof(request));
+    request.views = views; request.view_count = view_count;
+    request.overlays = overlays; request.overlay_count = overlay_count;
+    request.x = global_pointer_x; request.y = global_pointer_y;
+    request.hotspot_x = hotspot_x; request.hotspot_y = hotspot_y;
+    request.pointer_visible = pointer_visible;
+    request.visual_revision = visual_revision;
+    request.hold_scene = hold_scene; request.capture = capture;
+    request.output_mask = output_mask;
+    request.screenshot_output_mask = screenshot_output_mask;
+    request.submitted = submitted_output_mask; request.deferred = deferred_output_mask;
     for (i = 0; i < kms->output_count; ++i) {
         KmsOutput *output = kms_output(kms, i);
-        int view_index;
-        int output_view_count = 0;
-        long long output_started = 0;
-        long long draw_started = 0;
-        long long flip_started = 0;
-        int pointer_affects_output;
-        int modeset_frame;
-        int trace_phases = getenv("BLIT_KMS_TRACE_PHASES") != NULL;
-        /* ADR 0204: the pointer's position is logical; on a zoomed output it
-           is drawn at its normal size where that position shows, so here it
-           is offset from the output in physical pixels, hotspot kept. */
-        float pointer_x = global_pointer_x, pointer_y = global_pointer_y;
-        int zoomed = 0, physical_width = output->mode.hdisplay,
-            physical_height = output->mode.vdisplay;
-        if (output->zoom > 100) {
-            pointer_x = output->info.x + (global_pointer_x + hotspot_x - output->info.x) *
-                (float)output->zoom / 100.0f - hotspot_x;
-            pointer_y = output->info.y + (global_pointer_y + hotspot_y - output->info.y) *
-                (float)output->zoom / 100.0f - hotspot_y;
-        }
-        output->pointer_width = kms->pointer_art ? kms->pointer_art->width : 12;
-        output->pointer_height = kms->pointer_art ? kms->pointer_art->height : 18;
-        if (output->info.presentation_state == BLIT_KMS_PRESENTATION_FAILED)
+        KmsFrame frame;
+        memset(&frame, 0, sizeof(frame));
+        frame.trace = getenv("BLIT_KMS_TRACE_PHASES") != NULL;
+        if (!kms_frame_due(kms, output, i, &request, &frame) ||
+            !kms_compose_frame(kms, output, i, &request, &frame))
             continue;
-        if (!(output_mask & (1U << i)))
-            continue;
-        pointer_changed = !output->pointer_state_valid ||
-            output->previous_pointer_x != pointer_x ||
-            output->previous_pointer_y != pointer_y ||
-            output->previous_pointer_visible != pointer_visible;
-        pointer_affects_output = pointer_changed &&
-            (previous_pointer_intersects_output(output) ||
-             pointer_intersects_output(output, pointer_x, pointer_y,
-                                       pointer_visible));
-        if (pointer_affects_output)
-            ++output->info.pointer_change_requests;
-        /* A scene fence permits only cursor composition over an already
-           committed buffer. No first frame or invalidated cache is safe. */
-        if (hold_scene && !output->initialized) {
-            if (pointer_affects_output)
-                ++output->info.pointer_frame_deferred;
-            continue;
-        }
-        output_started = kms_now_us();
-        int output_changed, animated_only, hud_only;
-        /* ADR 0203: what changed, for why this frame is presented. */
-        int scene_changed = 0, pictures_changed = 0, reason_counted = 0;
-        const BlitKmsHud *hud = output_hud(kms, output);
-        full_redraw = !output->initialized ||
-            output->last_visual_revision != visual_revision ||
-            !output_hud_in_place(output, hud);
-        for (view_index = 0; view_index < view_count; ++view_index)
-            if (views[view_index].display_id == output->info.id)
-                ++output_view_count;
-        if (output_view_count != output->last_view_count)
-            full_redraw = 1;
-        output_changed = full_redraw ||
-            (capture && !(kms->screenshot_done_mask & (1U << i))) ||
-            (screenshot_output_mask & (1U << i)) != 0 ||
-            pointer_affects_output;
-        /* An animated effect due on this output: presented with the scene as
-           it is (ADR 0188). Counted only when nothing else asked for it. */
-        animated_only = !output_changed && (kms->animation_mask & (1U << i)) != 0;
-        /* ADR 0203: the panel changed and nothing else did; counted apart,
-           so the frame rate it shows leaves its own frames out. */
-        hud_only = !output_changed && !hold_scene && hud != NULL &&
-            hud->revision != output->hud_revision;
-        /* Inspect scene changes even when pointer/capture work has already
-           scheduled this output. Relocation must clear the old bounds. */
-        for (view_index = 0; !hold_scene && view_index < view_count; ++view_index) {
-            if (views[view_index].display_id != output->info.id ||
-                views[view_index].synchronized)
-                continue;
-            if (!output_view_unchanged(output, &views[view_index])) {
-                if (output_view_origin_changed(output, &views[view_index]))
-                    full_redraw = 1;
-                output_changed = 1;
-                scene_changed = 1;
-                if (!output_graphics_unchanged(output, &views[view_index]))
-                    pictures_changed = 1;
-            }
-        }
-        /* A page-flipped buffer is owned by the CRTC until its event arrives.
-           Do not block the gateway waiting for it: leave this output intact
-           and retry it after the main loop services the DRM event. */
-        if (output->flip_pending && getenv("BLIT_KMS_MODESET") == NULL &&
-            !output->modeset_fallback) {
-            if (pointer_affects_output)
-                ++output->info.pointer_frame_deferred;
-            if (deferred_output_mask != NULL)
-                *deferred_output_mask |= 1U << i;
-            continue;
-        }
-        /* A render request can be generated by a PTY or control event that
-           does not alter this output.  Do not submit a page flip in that
-           case: page flips are not a heartbeat, and repeatedly submitting
-           unchanged buffers makes a slow KMS driver look hung while wasting
-           a CPU and event slot on every display. */
-        if (animated_only && !output_changed) {
-            output_changed = 1;
-            reason_counted = 1;
-            ++output->info.effects_animation_frames;
-        }
-        if (hud_only && !output_changed) {
-            output_changed = 1;
-            reason_counted = 1;
-            ++output->info.hud_frames;
-        }
-        kms->animation_mask &= ~(1U << i);
-        if (!output_changed)
-            continue;
-        /* One reason a frame, the first that applies: an animation tick or
-           the panel (above), new picture pixels, the pointer alone, changed
-           cells. Frames for anything else -- a full redraw, a capture -- are
-           the rest of present_calls. */
-        if (!reason_counted && pictures_changed)
-            ++output->info.picture_frames;
-        else if (!reason_counted && pointer_affects_output && !scene_changed && !full_redraw)
-            ++output->info.pointer_frames;
-        else if (!reason_counted && scene_changed && !full_redraw)
-            ++output->info.text_frames;
-        if (hold_scene)
-            full_redraw = 0;
-        /* A timeout requests one recovery modeset.  It must not turn the
-           normal frame path into a modeset-per-frame loop: that produces
-           visible blanking and can make a slow KMS driver appear frozen. */
-        modeset_frame = getenv("BLIT_KMS_MODESET") != NULL ||
-            output->modeset_fallback;
-        if (modeset_frame)
-            output->flip_pending = 0;
-        {
-            void *scanout_map = output->back.map;
-            int render_scene = ensure_scene_buffer(output);
-            int gpu_composed = 0;
-            /* ADR 0181: the GPU composes this frame when it can; otherwise
-               the CPU does, and GLES uploads its result. */
-            if (output->gles_target != NULL) {
-                const char *why = kms_gles_unsupported(kms, output, views, view_count);
-                if (why == NULL) {
-                    int readback = kms_gles_surfaceless() || capture ||
-                        (screenshot_output_mask & (1U << i)) != 0;
-                    draw_started = kms_now_us();
-                    output->info.drawn_cells = 0;
-                    gpu_composed = kms_gles_compose(kms, output, views, view_count,
-                        hold_scene, full_redraw, overlays, overlay_count,
-                        pointer_x, pointer_y, pointer_visible,
-                        readback ? scanout_map : NULL) == 0;
-                    if (gpu_composed && !kms_gles_surfaceless() &&
-                        kms_gles_lock_scanout(kms, output) < 0)
-                        gpu_composed = 0;
-                    if (!gpu_composed)
-                        full_redraw = 1;
-                } else {
-                    snprintf(output->info.gles_cpu_reason,
-                             sizeof(output->info.gles_cpu_reason), "%s", why);
-                }
-            }
-            if (gpu_composed) {
-                output->cpu_scene_stale = 1;
-                output->pointer_background_valid = 0;
-                output->under_count = 0;
-                flip_started = kms_now_us();
-                output->info.draw_ms = (double)(flip_started - draw_started) / 1000.0;
-                output->info.copy_ms = 0;
-            } else {
-                if (output->cpu_scene_stale) {
-                    /* Held content is not in the RAM scene; keep the last
-                       GPU frame on screen rather than compose a hole. */
-                    if (hold_scene) continue;
-                    full_redraw = 1;
-                }
-                if (output->gles_target != NULL) {
-                    ++output->info.gles_cpu_frames;
-                    output->gles_scene_fresh = 1;
-                }
-            }
-            if (render_scene && !gpu_composed)
-                output->back.map = output->scene;
-            /* ADR 0204: a zoomed output's views are composed at the logical
-               size and enlarged into this scene; the panel, the overlays'
-               place and the pointer stay physical. */
-            zoomed = render_scene && !gpu_composed && zoom_ready(output);
-        if (!gpu_composed) {
-        if (trace_phases)
-            fprintf(stderr, "blit: KMS phase connector=%u wait_us=%lld\n",
-                    output->connector, kms_now_us() - output_started);
-        /* Fallback for an allocation failure: preserve the complete
-           displayed scene before applying smaller damage. The pointer
-           background is restored for every non-full repaint, not only when
-           the pointer moved; terminal damage can otherwise preserve a
-           pointer-shaped hole in the scene cache. */
-        if (full_redraw)
-            ++output->info.full_repaints;
-        prepare_repaint_buffer(output, full_redraw, render_scene);
-        /* A held scene keeps its panel and overlays as drawn, and what was
-           under them. */
-        if (full_redraw)
-            output->under_count = 0;
-        else if (!hold_scene)
-            restore_under(output);
-        if (zoomed && !hold_scene) {
-            output->back.map = output->zoom_scene;
-            output->mode.hdisplay = (uint16_t)output->zoom_width;
-            output->mode.vdisplay = (uint16_t)output->zoom_height;
-            if (full_redraw)
-                memset(output->zoom_scene, 0, output->zoom_scene_size);
-            output->zoom_tracking = 1;
-            output->zoom_dirty_x0 = output->zoom_width;
-            output->zoom_dirty_y0 = output->zoom_height;
-            output->zoom_dirty_x1 = output->zoom_dirty_y1 = 0;
-        }
-        draw_started = kms_now_us();
-        output->info.drawn_cells = 0;
-        output->effects_frame_us = 0;
-        for (view_index = 0; !hold_scene && view_index < view_count; ++view_index)
-            if (views[view_index].display_id == output->info.id) {
-                BlitKmsSurfaceView draw = views[view_index];
-                int pointer_damage = 0;
-                int graphics_view_changed = 0;
-                /* Hold the last presented pixels.  They are already in this
-                   buffer: a non-full frame is rebuilt from the front buffer
-                   above, so leaving the view undrawn preserves it.  A genuine
-                   full redraw started from a cleared buffer and has nothing
-                   left to hold, so the current cells are drawn -- one tear
-                   rather than a hole. */
-                if (views[view_index].synchronized && !full_redraw)
-                    continue;
-                if (views[view_index].synchronized &&
-                    views[view_index].synchronized_drawn != NULL)
-                    *views[view_index].synchronized_drawn = 1;
-                /* A zoomed output's pointer is outside the logical scene. */
-                if (pointer_changed && !zoomed) {
-                    int pointer_x0 = 0, pointer_y0 = 0;
-                    int pointer_width = 0, pointer_height = 0;
-                    include_pointer_damage(output, &views[view_index],
-                                           output->previous_pointer_x,
-                                           output->previous_pointer_y,
-                                           output->previous_pointer_visible,
-                                           output->previous_pointer_width,
-                                           output->previous_pointer_height,
-                                           &pointer_damage, &pointer_x0,
-                                           &pointer_y0, &pointer_width,
-                                           &pointer_height);
-                    include_pointer_damage(output, &views[view_index],
-                                           pointer_x, pointer_y,
-                                           pointer_visible, output->pointer_width,
-                                           output->pointer_height, &pointer_damage,
-                                           &pointer_x0, &pointer_y0,
-                                           &pointer_width, &pointer_height);
-                    if (pointer_damage)
-                        include_cell_damage(&draw.damage_valid,
-                                            &draw.damage_x, &draw.damage_y,
-                                            &draw.damage_width,
-                                            &draw.damage_height, pointer_x0,
-                                            pointer_y0, pointer_width,
-                                            pointer_height);
-                }
-                if (pointer_damage) draw.damage_valid = 1;
-                /* The server supplies complete old/new descriptor damage.
-                   Unknown callers retain the conservative union of all old
-                   and current graphics; never trust a partial cell-only
-                   rectangle to cover a graphics deletion by itself. */
-                graphics_view_changed = !full_redraw &&
-                    !output_graphics_unchanged(output, &views[view_index]);
-                if (graphics_view_changed && !views[view_index].graphics_damage_complete) {
-                    int current_x;
-                    int current_y;
-                    int current_width;
-                    int current_height;
-                    int previous_x;
-                    int previous_y;
-                    int previous_width;
-                    int previous_height;
-                    int bounds_valid = 0;
-                    if (graphics_bounds_for_view(&views[view_index],
-                                                 &current_x, &current_y,
-                                                 &current_width,
-                                                 &current_height)) {
-                        include_cell_damage(&draw.damage_valid,
-                                            &draw.damage_x, &draw.damage_y,
-                                            &draw.damage_width,
-                                            &draw.damage_height, current_x,
-                                            current_y, current_width,
-                                            current_height);
-                        bounds_valid = 1;
-                    }
-                    if (output_previous_graphics_bounds(
-                            output, &views[view_index], &previous_x,
-                            &previous_y, &previous_width, &previous_height)) {
-                        include_cell_damage(&draw.damage_valid,
-                                            &draw.damage_x, &draw.damage_y,
-                                            &draw.damage_width,
-                                            &draw.damage_height, previous_x,
-                                            previous_y, previous_width,
-                                            previous_height);
-                        bounds_valid = 1;
-                    }
-                    /* If a scene mutation cannot be bounded, preserve the
-                       old correctness contract and repaint the whole view. */
-                    if (!bounds_valid) {
-                        draw.damage_valid = 1;
-                        draw.damage_x = 0;
-                        draw.damage_y = 0;
-                        draw.damage_width = draw.columns;
-                        draw.damage_height = draw.rows;
-                    }
-                }
-                if (!full_redraw && output_view_unchanged(output,
-                                                           &views[view_index]) &&
-                    !pointer_damage)
-                    continue;
-                if (pointer_damage) draw.damage_valid = 1;
-                if (!full_redraw && (views[view_index].damage_valid ||
-                                     graphics_view_changed)) {
-                    int damage_x = draw.damage_x;
-                    int damage_y = draw.damage_y;
-                    int damage_right = damage_x + draw.damage_width;
-                    int damage_bottom = damage_y + draw.damage_height;
-                    int cw = views[view_index].cell_width > 0 ?
-                        views[view_index].cell_width : KMS_FONT_W;
-                    int ch = views[view_index].cell_height > 0 ?
-                        views[view_index].cell_height : KMS_FONT_H;
-                    if (!draw.damage_valid) {
-                        damage_x = views[view_index].damage_x;
-                        damage_y = views[view_index].damage_y;
-                        damage_right = damage_x + views[view_index].damage_width;
-                        damage_bottom = damage_y + views[view_index].damage_height;
-                    }
-                    fill_rect(output,
-                              views[view_index].origin_x + damage_x * cw,
-                              views[view_index].origin_y + damage_y * ch,
-                              (damage_right - damage_x) * cw,
-                              (damage_bottom - damage_y) * ch, 0);
-                }
-                if (full_redraw)
-                    draw.damage_valid = 0;
-                draw_view(output, kms != NULL ? kms->font : NULL,
-                          kms != NULL ? kms->wide_font : NULL, &draw);
-            }
-        if (zoomed && !hold_scene) {
-            /* Back to the physical scene, and the logical area drawn this
-               frame enlarged into it: the whole of it after a full redraw. */
-            output->zoom_tracking = 0;
-            output->mode.hdisplay = (uint16_t)physical_width;
-            output->mode.vdisplay = (uint16_t)physical_height;
-            output->back.map = output->scene;
-            if (full_redraw)
-                zoom_enlarge(output, output->scene, 0, 0, output->zoom_width,
-                             output->zoom_height);
-            else if (output->zoom_dirty_x1 > output->zoom_dirty_x0 &&
-                     output->zoom_dirty_y1 > output->zoom_dirty_y0)
-                zoom_enlarge(output, output->scene, output->zoom_dirty_x0,
-                             output->zoom_dirty_y0,
-                             output->zoom_dirty_x1 - output->zoom_dirty_x0,
-                             output->zoom_dirty_y1 - output->zoom_dirty_y0);
-        }
-        if (!hold_scene) {
-            /* Kept before any is drawn: they are drawn again each frame. */
-            output->under_count = 0;
-            output->under_used = 0;
-            if (hud != NULL && hud->translucent)
-                save_under(output, hud->x, hud->y, hud->width, hud->height);
-            draw_kms_overlays(output, overlays, overlay_count, zoomed);
-            if (hud != NULL)
-                draw_kms_hud(output, hud);
-        }
-        if (pointer_intersects_output(output, pointer_x, pointer_y, pointer_visible)) {
-            int x = (int)pointer_x - output->info.x;
-            int y = (int)pointer_y - output->info.y;
-            save_pointer_background(output, pointer_x, pointer_y);
-            if (kms->pointer_art) {
-                const BlitPointerArt *art = kms->pointer_art;
-                int px, py;
-                for (py=0; py<art->height; ++py) for (px=0; px<art->width; ++px) {
-                    int dx=x+px, dy=y+py;
-                    uint32_t *pixel;
-                    const unsigned char *rgba;
-                    if (dx<0 || dy<0 || dx>=output->mode.hdisplay || dy>=output->mode.vdisplay) continue;
-                    rgba=art->rgba+(py*art->width+px)*4;
-                    if (!rgba[3]) continue;
-                    pixel=(uint32_t *)((unsigned char *)output->back.map+(size_t)dy*output->back.pitch)+dx;
-                    *pixel=blit_pointer_blend(*pixel,rgba);
-                }
-            } else {
-                fill_rect(output, x, y, 2, 18, 0xffffffU);
-                fill_rect(output, x, y, 12, 2, 0xffffffU);
-            }
-        } else {
-            output->pointer_background_valid = 0;
-        }
-        flip_started = kms_now_us();
-        output->info.draw_ms = (double)(flip_started - draw_started) / 1000.0;
-        output->info.effects_last_ms = (double)output->effects_frame_us / 1000.0;
-        if (output->info.effects_last_ms > output->info.effects_max_ms)
-            output->info.effects_max_ms = output->info.effects_last_ms;
-        output->info.effects_quads = 0;
-        if (render_scene) {
-            output->back.map = scanout_map;
-            copy_scene_to_back(output);
-        }
-        kms_gles_frame(kms, output);
-        output->cpu_scene_stale = 0;
-        output->info.copy_ms = (double)(kms_now_us() - flip_started) / 1000.0;
-        }
         /* Capture the frame composed by this present call.  Capturing before
            the scene-buffer copy reads the previous scanout buffer and makes
            diagnostics disagree with the authoritative surface state. */
@@ -3243,170 +3457,10 @@ int blit_kms_present(BlitKms *kms, const BlitKmsSurfaceView *views, int view_cou
             kms->screenshot_done_mask |= 1U << i;
             ++completed_captures;
         }
-        {
-            unsigned int flags = DRM_MODE_PAGE_FLIP_EVENT;
-            int flip_result;
-            long long submit_started = kms_now_us();
-            if (modeset_frame) {
-                flip_result = drmModeSetCrtc(kms->fd, output->crtc,
-                                             output->gles_next_fb ?
-                                                 output->gles_next_fb :
-                                                 output->back.fb, 0, 0,
-                                             &output->connector, 1,
-                                             &output->mode);
-                if (flip_result < 0)
-                    kms_gles_release_bo(kms, output, &output->gles_next_bo,
-                                        &output->gles_next_fb);
-                else if (output->gles_next_bo != NULL) {
-                    kms_gles_release_bo(kms, output, &output->gles_shown_bo,
-                                        &output->gles_shown_fb);
-                    kms_gles_release_bo(kms, output, &output->gles_pending_bo,
-                                        &output->gles_pending_fb);
-                    output->gles_shown_bo = output->gles_next_bo;
-                    output->gles_shown_fb = output->gles_next_fb;
-                    output->gles_next_bo = NULL;
-                    output->gles_next_fb = 0;
-                }
-                output->info.submit_ms = (double)(kms_now_us() - submit_started) / 1000.0;
-                if (flip_result < 0) {
-                    output->info.presentation_state =
-                        BLIT_KMS_PRESENTATION_FAILED;
-                    failed = 1;
-                    continue;
-                }
-                if (output->modeset_fallback) {
-                    fprintf(stderr,
-                            "blit: KMS modeset recovery complete on connector=%u; resuming page flips\n",
-                            output->connector);
-                    output->modeset_fallback = 0;
-                    output->info.presentation_state =
-                        BLIT_KMS_PRESENTATION_PRESENTING;
-                }
-                output->generation = ++kms->generation;
-                output->flip_pending = 0;
-                output->flip_started_us = 0;
-                swap_buffers(output);
-                for (view_index = 0; !hold_scene && view_index < view_count; ++view_index)
-                    if (views[view_index].display_id == output->info.id &&
-                        views[view_index].damage_consumed != NULL)
-                        *views[view_index].damage_consumed = 1;
-                output->initialized = 1;
-                if (!hold_scene) {
-                    output->last_visual_revision = visual_revision;
-                    remember_output_hud(output, hud);
-                    remember_output_views(output, views, view_count,
-                                          output_view_count);
-                }
-                output->info.last_present_ms =
-                    (double)(kms_now_us() - output_started) / 1000.0;
-                if (output->info.last_present_ms > output->info.max_present_ms)
-                    output->info.max_present_ms = output->info.last_present_ms;
-                ++output->info.present_calls;
-                output->pointer_state_valid = 1;
-                output->previous_pointer_x = pointer_x;
-                output->previous_pointer_y = pointer_y;
-                output->previous_pointer_visible = pointer_visible;
-                output->previous_pointer_width = output->pointer_width;
-                output->previous_pointer_height = output->pointer_height;
-                if (pointer_affects_output)
-                    ++output->info.pointer_frame_submissions;
-                if (submitted_output_mask != NULL)
-                    *submitted_output_mask |= 1U << i;
-                continue;
-            }
-            if (getenv("BLIT_KMS_ASYNC_PAGEFLIP") != NULL)
-                flags |= DRM_MODE_PAGE_FLIP_ASYNC;
-            KmsFlipCookie *cookie = kms_flip_cookie(kms, output);
-            if (cookie == NULL) {
-                output->info.presentation_state = BLIT_KMS_PRESENTATION_FAILED;
-                failed = 1;
-                continue;
-            }
-            output->flip_done = 0;
-            {
-                uint32_t scanout_fb = output->gles_next_fb ?
-                    output->gles_next_fb : output->back.fb;
-                flip_result = drmModePageFlip(kms->fd, output->crtc,
-                                              scanout_fb, flags, cookie);
-                if (flip_result < 0 && (flags & DRM_MODE_PAGE_FLIP_ASYNC))
-                    flip_result = drmModePageFlip(kms->fd, output->crtc,
-                                                  scanout_fb,
-                                                  DRM_MODE_PAGE_FLIP_EVENT,
-                                                  cookie);
-            }
-            if (flip_result < 0)
-                kms_gles_release_bo(kms, output, &output->gles_next_bo,
-                                    &output->gles_next_fb);
-            else if (output->gles_next_bo != NULL) {
-                output->gles_pending_bo = output->gles_next_bo;
-                output->gles_pending_fb = output->gles_next_fb;
-                output->gles_next_bo = NULL;
-                output->gles_next_fb = 0;
-            }
-            output->info.submit_ms = (double)(kms_now_us() - submit_started) / 1000.0;
-            if (flip_result < 0) {
-                cookie->used = 0;
-                output->info.presentation_state =
-                    BLIT_KMS_PRESENTATION_FAILED;
-                failed = 1;
-                continue;
-            }
-        }
-        output->flip_pending = 1;
-        output->flip_started_us = kms_now_us();
-        {
-            uint64_t sequence = 0, ns = 0;
-            output->flip_submit_sequence_valid =
-                drmCrtcGetSequence(kms->fd, output->crtc, &sequence, &ns) == 0;
-            output->flip_submit_sequence = sequence;
-            /* ns is the previous vblank, on CLOCK_MONOTONIC like kms_now_us. */
-            output->flip_submit_phase = -1;
-            if (output->flip_submit_sequence_valid && ns > 0) {
-                long long since = output->flip_started_us - (long long)(ns / 1000ULL);
-                /* A vblank between the submission and this read makes the
-                   flip look submitted after it; it came just before, so it
-                   counts from the vblank before that. */
-                if (since < 0 && output->info.refresh_hz >= 1.0)
-                    since += (long long)(1000000.0 / output->info.refresh_hz);
-                if (since < 0) since = 0;
-                output->flip_submit_phase = since / 1000 < BLIT_KMS_FLIP_PHASE_BUCKETS - 1 ?
-                    (int)(since / 1000) : BLIT_KMS_FLIP_PHASE_BUCKETS - 1;
-            }
-        }
-        if (submitted_output_mask != NULL)
-            *submitted_output_mask |= 1U << i;
-        swap_buffers(output);
-        for (view_index = 0; !hold_scene && view_index < view_count; ++view_index)
-            if (views[view_index].display_id == output->info.id &&
-                views[view_index].damage_consumed != NULL)
-                *views[view_index].damage_consumed = 1;
-        output->initialized = 1;
-        if (!hold_scene) {
-            output->last_visual_revision = visual_revision;
-            remember_output_hud(output, hud);
-        }
-        if (trace_phases)
-            fprintf(stderr,
-                    "blit: KMS phase connector=%u draw_us=%lld flip_us=%lld total_us=%lld\n",
-                    output->connector, flip_started - draw_started,
-                    kms_now_us() - flip_started,
-                    kms_now_us() - output_started);
-        output->info.last_present_ms =
-            (double)(kms_now_us() - output_started) / 1000.0;
-        if (output->info.last_present_ms > output->info.max_present_ms)
-            output->info.max_present_ms = output->info.last_present_ms;
-        ++output->info.present_calls;
-        output->pointer_state_valid = 1;
-        output->previous_pointer_x = pointer_x;
-        output->previous_pointer_y = pointer_y;
-        output->previous_pointer_visible = pointer_visible;
-        output->previous_pointer_width = output->pointer_width;
-        output->previous_pointer_height = output->pointer_height;
-        if (pointer_affects_output)
-            ++output->info.pointer_frame_submissions;
-        if (!hold_scene)
-            remember_output_views(output, views, view_count, output_view_count);
-        }
+        if (kms_submit_frame(kms, output, &frame) < 0)
+            failed = 1;
+        else
+            kms_finish_frame(output, i, &request, &frame);
     }
     ++kms->screenshot_frame;
     if (capture && completed_captures >= expected_captures) {
