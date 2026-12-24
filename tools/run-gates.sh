@@ -727,6 +727,7 @@ suite_lifecycle() {
 }
 
 suite_packaging() {
+    run_gate packaging_build_gate.sh "$ROOT"/tools/tests/packaging_build_gate.sh
     if [ -n "$PACKAGE" ]; then
         run_gate package_artifact_gate.sh "$ROOT"/tools/tests/package_artifact_gate.sh "$PACKAGE"
         # Needs a real package pair: the upload, split into one staged file

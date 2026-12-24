@@ -416,6 +416,24 @@ recorded and checked. The documentation is installed once, under
 `blit-font-sources_20120503-1_all.deb` for as long as it serves a `blit`
 of 0.3.130 or earlier, the GPL source of that release's Arabic font.
 
+### Built by the packaging service
+
+`packaging/build deb OUT` builds the same two packages the way
+hibr-distributor's builder asks (docs/packaging-build.md in
+itdlabs/hibr-distributor): from a fresh clone, as an ordinary user, with no
+network, on Debian 13 (Debian 12's wayland-protocols is older than the
+compositor needs). Its first lines name what it needs; `packaging_build_gate`
+holds them equal to `HIBR_VERSION`, `IME_VERSION` and
+`tools/build-env/packages`. `packaging/check` is what the service runs on the
+installed packages before it publishes them.
+
+The service builds from the tag, with a revision of its own (`1~deb13`), so
+its packages are not the bytes `build-release.sh` gates and signs: they reach
+hosts through apt, under the repository's signature, and Blit's own update API
+refuses them without a `.sig`. Because a tag is what publishes, a version is
+tagged only after its gates have passed on that commit. Never publish both
+builds of one version.
+
 ### Release signing
 
 Hosts install only a signed release through the API (security review SR-2,

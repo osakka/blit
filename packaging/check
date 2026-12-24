@@ -1,0 +1,59 @@
+#!/bin/sh
+# What the installed packages must do before a release of them is published, run
+# on a clean system by hibr-distributor's trial (its docs/packaging-build.md): as
+# an ordinary user, with no network, no display and no GPU. Whether Blit works is
+# what the gates are for, before a tag; this is whether what was packaged
+# starts where it was installed, with everything it loads.
+set -u
+failed=0
+ok() {
+	if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: '$2', not '$3'"; failed=1; fi
+}
+lib=/usr/lib/blit
+server=$lib/bin/blit-server
+version=${PKG_VERSION:-$("$server" --version | sed 's/^blit //')}
+
+ok "the server's version" "$("$server" --version 2>&1)" "blit $version"
+ok "the compositor's version" "$(blit-compositor --version 2>&1)" "blit-compositor $version"
+for file in "$server" "$lib/bin/blit-update-helper" "$lib/hibr/console-blit.so" /usr/bin/blit-compositor; do
+	[ -s "$file" ]
+	ok "$file" "$?" 0
+	ok "its libraries" "$(ldd "$file" 2>&1 | grep 'not found')" ""
+done
+# The GPU's are loaded when the server starts; without them it draws on the CPU.
+for file in "$lib"/release-keys/*.pub /lib/systemd/system/blit.service \
+	/lib/systemd/system/blit-update-helper.service /usr/share/blit/hibr/blit-session.hibr; do
+	[ -s "$file" ]
+	ok "$file" "$?" 0
+done
+fonts=$(find "$lib/fonts" -type f \( -name '*.ttf' -o -name '*.otf' -o -name '*.psf' \) -size +0 | wc -l)
+[ "$fonts" -ge 10 ]
+ok "the fonts ($fonts files)" "$?" 0
+# What the installation made: its user, and a token no other user can read.
+id blit >/dev/null 2>&1
+ok "the blit user" "$?" 0
+cat /etc/blit/blit.env >/dev/null 2>&1
+[ "$?" -ne 0 ]
+ok "its settings and token are not for everyone" "$?" 0
+# With no display and no input device it starts, says so, and waits for one.
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/input"
+BLIT_DISPLAY_BACKEND=kms BLIT_DRM_DEVICE="$work/no-display" BLIT_INPUT_ROOT="$work/input" \
+	BLIT_SETTINGS_PATH="$work/settings.json" BLIT_LOGIN_AUTOSTART=0 BLIT_BIND_ADDRESS=127.0.0.1 \
+	"$server" 18080 >"$work/log" 2>&1 &
+pid=$!
+listening='listening on 127.0.0.1 TCP port 18080'
+seconds=0
+while [ "$seconds" -lt 60 ] && kill -0 "$pid" 2>/dev/null && ! grep -q "$listening" "$work/log"; do
+	sleep 1
+	seconds=$((seconds + 1))
+done
+tail -5 "$work/log"
+ok "it listens" "$(grep -o "$listening" "$work/log")" "$listening"
+sleep 1
+kill -0 "$pid" 2>/dev/null
+ok "it stays, with no display" "$?" 0
+kill "$pid" 2>/dev/null
+wait "$pid"
+exit "$failed"

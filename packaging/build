@@ -1,0 +1,29 @@
+#!/bin/sh
+# builds: debian
+# needs: hibr@v0.99.430 hibr-ime@v0.1.5
+# packages debian: pkgconf libdrm-dev libfreetype-dev libharfbuzz-dev zlib1g-dev libegl-dev libgles-dev libgbm-dev libwayland-dev libwayland-bin libxkbcommon-dev wayland-protocols plasma-wayland-protocols libxcb1-dev libxcb-composite0-dev libxcb-xfixes0-dev libxcb-res0-dev libxcb-randr0-dev
+#
+# Blit's packages, blit and blit-compositor, into the folder OUT, as
+# hibr-distributor's builder asks (its docs/packaging-build.md), and as anyone
+# may run it with hibr's and hibr-ime's sources beside this one:
+#   packaging/build deb OUT
+# The lines above are read without running this. The versions they need are the
+# ones in HIBR_VERSION and IME_VERSION: the build refuses any other
+# (tools/build-tcc.sh, tools/build-flags.sh), and packaging_build_gate holds
+# them equal before a tag does.
+set -eu
+[ $# = 2 ] || { echo "usage: packaging/build deb OUT" >&2; exit 2; }
+[ "$1" = deb ] || { echo "packaging/build: blit makes deb only, not $1" >&2; exit 2; }
+mkdir -p "$2"
+out=$(CDPATH= cd -- "$2" && pwd)
+cd "$(dirname "$0")/.."
+version=$(sed -n 1p packaging/VERSION)
+[ "${PKG_VERSION:-$version}" = "$version" ] || {
+	echo "packaging/build: asked for $PKG_VERSION, but packaging/VERSION is $version" >&2
+	exit 1
+}
+export BLIT_HIBR_ROOT="${BLIT_HIBR_ROOT:-$(CDPATH= cd ../hibr && pwd)}"
+export BLIT_IME_ROOT="${BLIT_IME_ROOT:-$(CDPATH= cd ../hibr-ime && pwd)}"
+tools/build-tcc.sh
+tools/build-tcc.sh build/blit/blit-update-helper helper
+BLIT_DEB_REVISION=${PKG_REVISION:-1} packaging/build-deb.sh "$out"

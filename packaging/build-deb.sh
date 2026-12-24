@@ -144,7 +144,9 @@ if ! strings "$RUNTIME_BINARY" | grep -F -q "$version"; then
 	exit 1
 fi
 
-pkgver=${version}-1
+# The package's own revision; the distributor builds one for each release of
+# Debian (packaging/build), and names it for that.
+pkgver=${version}-${BLIT_DEB_REVISION:-1}
 stage=$(mktemp -d "${TMPDIR:-/tmp}/blit-deb.XXXXXX")
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 
@@ -439,7 +441,9 @@ fi
 exit 0
 EOF
 chmod 0755 "$stage/DEBIAN/postrm"
-blit_depends=$(package_depends "libc6, libdrm2, zlib1g, libfreetype6 (>= 2.12.1), libharfbuzz0b (>= 6.0.0), libxkbcommon0 (>= 1.5.0), xkb-data, libx11-data" \
+# adduser: the postinst makes the blit user and group with it, and a minimal
+# Debian 13 has none.
+blit_depends=$(package_depends "libc6, libdrm2, zlib1g, libfreetype6 (>= 2.12.1), libharfbuzz0b (>= 6.0.0), libxkbcommon0 (>= 1.5.0), xkb-data, libx11-data, adduser" \
 	"$stage/usr/lib/blit/bin/blit-server" "$stage/usr/lib/blit/bin/blit-update-helper" \
 	"$stage/usr/lib/blit/hibr/console-blit.so") || exit 1
 # Security review SR-13 (Gitea #195): blit Breaks every blit-compositor newer
