@@ -168,10 +168,10 @@ Dir.mktmpdir('blit-look-only-key') do |work|
   fail!('the log names no caller') unless lines.all? { |line| line.match?(%r{\Ablit: look-only key from 127\.0\.0\.1: (/v1/\S+|a call that does not exist) (answered|refused)$}) }
   fail!('a key is in the log') if [FULL, SIGHT, UPDATE].any? { |key| text.include?(key) }
 
-  # A display that cannot be driven is a fault, and says so.
-  server(work, 'BLIT_LOOK_TOKEN' => SIGHT, 'BLIT_DRM_DEVICE' => File.join(work, 'none')) do
+  # Displays that could not be opened are a fault, and it says so.
+  server(work, 'BLIT_LOOK_TOKEN' => SIGHT, 'BLIT_DISPLAY_BACKEND' => 'none') do
     health = JSON.parse(call('GET', '/v1/health', SIGHT).last)
-    fail!("with no display device: #{health}") unless health['status'] == 'degraded' && health['displays'].empty?
+    fail!("with no display backend: #{health}") unless health['status'] == 'degraded' && health['displays'].empty?
   end
 
   # Off unless set, and a key that could be more, or guessed, is none.
