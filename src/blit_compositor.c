@@ -7400,8 +7400,10 @@ static void relative_motion(struct bc_server *s, struct bc_xdg *x, double dx, do
 {
     struct wl_resource *r;
     uint64_t us = time_us ? time_us : (uint64_t)now_ms() * 1000u;
-    if (surface_window(s->ptr_focus) != x)
+    if (surface_window(s->ptr_focus) != x) {
+        x_pointer_over(s, x->surface);
         pointer_focus(s, x->surface, s->ptr_x, s->ptr_y);
+    }
     if (s->ptr_focus == NULL) return;
     seat_for_client(r, &s->relative_pointers, s->ptr_focus)
         zwp_relative_pointer_v1_send_relative_motion(r, (uint32_t)(us >> 32), (uint32_t)us,
@@ -7779,9 +7781,14 @@ static void constraints_hold(struct bc_server *s, uint32_t id, int on)
         found = 1;
         if (on && !c->active && c->surface) {
             c->active = 1;
-            /* A lock is the surface's with the pointer on it. */
-            if (c->kind == BC_CONSTRAINT_LOCK && s->ptr_focus != c->surface)
+            /* A lock is the surface's with the pointer on it: for X too,
+               which gives motion to the window on top there, the one the
+               pointer was used on meanwhile. No position comes under a
+               lock to put that right, and the game had a dead mouse. */
+            if (c->kind == BC_CONSTRAINT_LOCK && s->ptr_focus != c->surface) {
+                x_pointer_over(s, c->surface);
                 pointer_focus(s, c->surface, s->ptr_x, s->ptr_y);
+            }
             if (c->kind == BC_CONSTRAINT_LOCK) zwp_locked_pointer_v1_send_locked(c->resource);
             else zwp_confined_pointer_v1_send_confined(c->resource);
             logf_("window %u: pointer %s", id, c->kind == BC_CONSTRAINT_LOCK ? "locked" : "confined");

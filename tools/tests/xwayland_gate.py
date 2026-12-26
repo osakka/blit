@@ -1759,7 +1759,7 @@ def x_games_part(compositor, game, env, work):
 
             def wait(want, what, seconds=15):
                 pump(seconds, want)
-                check(want(), lambda: '%s (games=%d):\n%s\n%s' % (what, games, seen, settled(log)))
+                check(want(), lambda: '%s (games=%d):\n%s\n%s' % (what() if callable(what) else what, games, seen, settled(log)))
 
             wait(lambda: any(l.startswith('WINDOW display') for l in seen), 'no WINDOW display')
             display = [l for l in seen if l.startswith('WINDOW display')][0].split(':')[1]
@@ -1823,6 +1823,41 @@ def x_games_part(compositor, game, env, work):
                 hand('rel %d 3 0')
             wait(lambda: 'GAME motion 403,300' in said(), 'no motion from where the game put the pointer:\n' + said()[-400:])
             check(len(locks()) == asked[games], lambda: 'sixty warps asked again: %s' % locks())
+            # Away and back (the owner's dead mouse): the pointer is used on
+            # another window over the game's, and the lock is given back
+            # before the pointer is said to be in the game's. The motion is
+            # the game's all the same, whichever X had on top.
+            other = subprocess.Popen([game], env=dict(cenv, DISPLAY=':' + display), stdin=subprocess.PIPE,
+                                     stdout=open(out_path + '2', 'w'), text=True)
+            try:
+                wait(lambda: 'WINDOW decor 2 server' in seen, 'the other program has no window')
+                wait(lambda: 2 in desk.input_socks, 'no INPUT sock for it')
+                desk.send('WINDOW lock 1 off')
+                desk.send('WINDOW size 1 800 600')
+                desk.send('WINDOW size 2 800 600 activated')
+                wait(lambda: 'window 1: pointer unlocked' in settled(log), 'the lock was not taken away')
+                over = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                over.connect(desk.input_socks[2])
+                for n, at in enumerate((290, 300)):   # in it, then moving there
+                    over.sendall(('INPUT ptr %d %d.00 200.00\nINPUT frame %d %d\n'
+                                  % (BLIT_PICTURE, at, BLIT_PICTURE, n + 1)).encode())
+                    time.sleep(0.2)
+                wait(lambda: 'GAME motion 300,200' in open(out_path + '2').read(), 'the pointer is not in the other window')
+                before = settled(log).count('window 1: pointer locked')
+                desk.send('WINDOW lock 1 on')
+                desk.send('WINDOW size 2 800 600')
+                desk.send('WINDOW size 1 800 600 activated')
+                wait(lambda: settled(log).count('window 1: pointer locked') > before, 'the lock was not given back')
+                tell('warp 400 300')
+                heard, others = len(said()), len(open(out_path + '2').read())
+                hand('rel %d 7 0')
+                wait(lambda: 'GAME motion 407,300' in said()[heard:],
+                     lambda: 'back in the game the hand does not move its pointer; the other window heard %r, the game %r'
+                     % (open(out_path + '2').read()[others:], said()[heard:]))
+                over.close()
+            finally:
+                other.terminate()
+                other.wait(10)
             # Full screen, asked three times and not answered.
             for _ in range(3):
                 tell('full')
