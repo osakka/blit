@@ -85,11 +85,12 @@ paths:
       tags: [diagnostics]
       operationId: getHealth
       x-look-only-key: true
-      summary: Whether Blit runs and shows a picture
+      summary: Whether Blit runs, and whether a display has failed
       description: >-
         Nothing here changes with a person at the machine: no counts of frames
-        or events, no power, brightness or revision. status is ok when there is a display and every one
-        is presenting, else degraded.
+        or events, no power, brightness or revision, and a display that
+        sleeps, is switched off or unplugged is still listed. status is degraded when a display has a
+        fault, else ok. The displays are those seen since the start.
       responses:
         '200':
           description: Health
@@ -105,12 +106,12 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [name, width, height, presenting]
+                      required: [name, width, height, fault]
                       properties:
                         name: {type: string, description: 'The connector, such as DP-1.'}
                         width: {type: integer, minimum: 0}
                         height: {type: integer, minimum: 0}
-                        presenting: {type: boolean}
+                        fault: {type: boolean, description: The kernel refused it and Blit has given it up.}
                       additionalProperties: false
                 additionalProperties: false
         default:

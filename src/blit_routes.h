@@ -2375,26 +2375,30 @@ static void route_graphics_json(BlitRuntime *runtime, char *body, size_t capacit
     graphics_json(body, capacity);
 }
 
-/* GET /v1/health: whether Blit runs and shows a picture, and on which
-   displays. Nothing here moves with a person at the machine: no counts of
-   frames or events, no power, brightness or revision, which /v1/displays has. */
+/* GET /v1/health: whether Blit runs, and whether a display has failed. Nothing
+   here moves with a person at the machine: no counts of frames or events, no
+   power, brightness or revision, which /v1/displays has, and a display that
+   sleeps, is switched off or unplugged is still listed, without a fault. */
 static void route_health_json(BlitRuntime *runtime, char *body, size_t capacity)
 {
     size_t used = 0;
-    int i, presenting = 0;
+    int i, k, faults = runtime->presentation_error[0] != '\0';   /* it did not start */
     for (i = 0; i < runtime->display_count; ++i)
-        presenting += blit_kms_output_presenting(runtime->kms, i) != 0;
+        faults += blit_kms_output_failed(runtime->kms, i);
     json_appendf(body, capacity, &used, "{\"status\":\"%s\",\"uptime_ms\":%llu,\"displays\":[",
-                 runtime->display_count > 0 && presenting == runtime->display_count ? "ok" : "degraded",
+                 faults ? "degraded" : "ok",
                  (unsigned long long)((monotonic_us() - runtime->started_us) / 1000ULL));
-    for (i = 0; i < runtime->display_count; ++i) {
-        const BlitDisplay *display = &runtime->displays[i];
+    for (i = 0; i < runtime->displays_seen_count; ++i) {
         char name[256];
-        json_escape(display->connector[0] ? display->connector : display->name, name, sizeof(name));
+        int fault = 0;
+        for (k = 0; k < runtime->display_count; ++k)
+            if (strcmp(display_health_name(&runtime->displays[k]), runtime->displays_seen[i].name) == 0)
+                fault |= blit_kms_output_failed(runtime->kms, k);
+        json_escape(runtime->displays_seen[i].name, name, sizeof(name));
         json_appendf(body, capacity, &used,
-                     "%s{\"name\":\"%s\",\"width\":%d,\"height\":%d,\"presenting\":%s}", i ? "," : "",
-                     name, display->physical_width, display->physical_height,
-                     blit_kms_output_presenting(runtime->kms, i) ? "true" : "false");
+                     "%s{\"name\":\"%s\",\"width\":%d,\"height\":%d,\"fault\":%s}", i ? "," : "",
+                     name, runtime->displays_seen[i].width, runtime->displays_seen[i].height,
+                     fault ? "true" : "false");
     }
     json_appendf(body, capacity, &used, "]}");
 }

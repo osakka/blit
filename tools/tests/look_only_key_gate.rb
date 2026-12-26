@@ -40,9 +40,11 @@ def call(method, path, key, body = nil, headers = {})
   [answer.code.to_i, answer.body.to_s]
 end
 
+DISPLAY = gate_display_env.freeze
+
 def server(work, extra)
   log = File.join(work, "log-#{rand(1 << 30)}")
-  pid = gate_spawn({ **gate_display_env, 'BLIT_PSF_FONT' => File.join(ROOT, 'assets/fonts/Blit-Terminus16.psf'),
+  pid = gate_spawn({ **DISPLAY, 'BLIT_PSF_FONT' => File.join(ROOT, 'assets/fonts/Blit-Terminus16.psf'),
                      'BLIT_LOGIN_AUTOSTART' => '0', 'BLIT_EXPECT_DESKTOP' => '0', 'BLIT_AUTH_TOKEN' => FULL,
                      'BLIT_UPDATE_TOKEN' => UPDATE,
                      'BLIT_SETTINGS_PATH' => File.join(work, 'settings.json'), **extra },
@@ -127,7 +129,7 @@ Dir.mktmpdir('blit-look-only-key') do |work|
     health = JSON.parse(call('GET', '/v1/health', SIGHT).last)
     fail!("health #{health}") unless health.reject { |k, _| k == 'uptime_ms' } ==
                                      { 'status' => 'ok', 'displays' => [{ 'name' => 'DP-1', 'width' => 1024, 'height' => 768,
-                                                                          'presenting' => true }] }
+                                                                          'fault' => false }] }
     # What it shows does not move with a person at the machine. That keys were
     # pressed and frames drawn meanwhile is read with the full key.
     seen = -> { ['/v1/version', '/v1/health'].map { |p| JSON.parse(call('GET', p, SIGHT).last).reject { |k, _| k == 'uptime_ms' } } }
@@ -144,6 +146,17 @@ Dir.mktmpdir('blit-look-only-key') do |work|
     fail!("a second session -> #{code}") unless code == 201
     Timeout.timeout(10) { sleep 0.05 until (now = work_done.call) && now[0] > was[0] && now[1] > was[1] }
     fail!('its answers show that something is typed or runs') unless seen.call == quiet
+    # Many monitors leave the cable when they are switched off: Blit's own
+    # answer changes, this one does not.
+    state = DISPLAY.fetch('BLIT_DRM_MOCK_STATE')
+    connected = File.read(state)
+    count = -> { JSON.parse(call('GET', '/v1/displays', FULL).last)['count'] }
+    [["0 0 0 0\n", 0], [connected, 1]].each do |plugged, displays|
+      File.write("#{state}.new", plugged)
+      File.rename("#{state}.new", state)
+      Timeout.timeout(15) { sleep 0.1 until count.call == displays }
+      fail!("its answers show that a display #{displays.zero? ? 'went' : 'came'}: #{seen.call}") unless seen.call == quiet
+    end
     sleep 1.1   # what was not said is said with the next call, a second later
     call('GET', '/v1/version', SIGHT)
   end
@@ -154,6 +167,12 @@ Dir.mktmpdir('blit-look-only-key') do |work|
   fail!('the log is not held to 20 lines a second') unless more.positive?
   fail!('the log names no caller') unless lines.all? { |line| line.match?(%r{\Ablit: look-only key from 127\.0\.0\.1: (/v1/\S+|a call that does not exist) (answered|refused)$}) }
   fail!('a key is in the log') if [FULL, SIGHT, UPDATE].any? { |key| text.include?(key) }
+
+  # A display that cannot be driven is a fault, and says so.
+  server(work, 'BLIT_LOOK_TOKEN' => SIGHT, 'BLIT_DRM_DEVICE' => File.join(work, 'none')) do
+    health = JSON.parse(call('GET', '/v1/health', SIGHT).last)
+    fail!("with no display device: #{health}") unless health['status'] == 'degraded' && health['displays'].empty?
+  end
 
   # Off unless set, and a key that could be more, or guessed, is none.
   { 'unset' => {}, 'short' => { 'BLIT_LOOK_TOKEN' => 'short' }, 'the full key' => { 'BLIT_LOOK_TOKEN' => FULL },

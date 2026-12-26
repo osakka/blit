@@ -1249,6 +1249,7 @@ static void discover_displays(BlitRuntime *runtime)
         memcpy(runtime->displays[i].modes, info.modes,
                sizeof(runtime->displays[i].modes));
     }
+    displays_note_seen(runtime);
     runtime->presentation_error[0] = '\0';
 }
 
@@ -1442,6 +1443,7 @@ static void reconcile_kms_topology(BlitRuntime *runtime)
         }
         blit_kms_set_display_position(runtime->kms, i, runtime->displays[i].bounds.x, runtime->displays[i].bounds.y);
     }
+    displays_note_seen(runtime);
     discover_panes(runtime);
     for (i = 0; i < BLIT_MAX_SESSIONS; ++i) {
         BlitSession *session = &runtime->sessions[i];

@@ -1737,6 +1737,10 @@ typedef struct {
     /* ADR 0249: a second key, which opens only the routes marked ROUTE_LOOK;
        empty, there is none. */
     char look_token[256];
+    /* The displays seen since the start, for GET /v1/health: one that is
+       switched off or unplugged stays, since its going says someone went. */
+    struct { char name[128]; int width, height; } displays_seen[BLIT_MAX_DISPLAYS * 2];
+    int displays_seen_count;
     char command_allowlist[1024];
     int output_count;
     uint32_t kms_retry_outputs;

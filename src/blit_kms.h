@@ -245,6 +245,8 @@ void blit_kms_request_animation(BlitKms *kms, uint32_t output_mask);
 unsigned long long blit_kms_hud_frames(const BlitKms *kms, int index);
 /* Whether an output is presenting (BLIT_KMS_PRESENTATION_PRESENTING). */
 int blit_kms_output_presenting(const BlitKms *kms, int index);
+/* Whether the kernel refused an output, and Blit has given it up. */
+int blit_kms_output_failed(const BlitKms *kms, int index);
 int blit_kms_display_info(const BlitKms *kms, int index,
                           BlitKmsDisplayInfo *info);
 int blit_kms_set_display_position(BlitKms *kms, int index, int x, int y);

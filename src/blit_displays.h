@@ -474,4 +474,27 @@ static void topology_json(const BlitRuntime *runtime, char *body, size_t capacit
     snprintf(body + used, capacity - used, "]}");
 }
 
+static const char *display_health_name(const BlitDisplay *display)
+{
+    return display->connector[0] ? display->connector : display->name;
+}
+
+/* After the displays are read: those not seen before are kept for
+   GET /v1/health, by connector, at the size they came with. */
+static void displays_note_seen(BlitRuntime *runtime)
+{
+    int i, k, limit = (int)(sizeof(runtime->displays_seen) / sizeof(runtime->displays_seen[0]));
+    for (i = 0; i < runtime->display_count; ++i) {
+        const BlitDisplay *display = &runtime->displays[i];
+        for (k = 0; k < runtime->displays_seen_count; ++k)
+            if (strcmp(runtime->displays_seen[k].name, display_health_name(display)) == 0) break;
+        if (k < runtime->displays_seen_count || k == limit) continue;
+        snprintf(runtime->displays_seen[k].name, sizeof(runtime->displays_seen[k].name), "%s",
+                 display_health_name(display));
+        runtime->displays_seen[k].width = display->physical_width;
+        runtime->displays_seen[k].height = display->physical_height;
+        ++runtime->displays_seen_count;
+    }
+}
+
 #endif

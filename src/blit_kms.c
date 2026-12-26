@@ -2654,6 +2654,12 @@ int blit_kms_output_presenting(const BlitKms *kms, int index)
     return kms_output(kms, index)->info.presentation_state == BLIT_KMS_PRESENTATION_PRESENTING;
 }
 
+int blit_kms_output_failed(const BlitKms *kms, int index)
+{
+    if (kms == NULL || index < 0 || index >= kms->output_count) return 0;
+    return kms_output(kms, index)->info.presentation_state == BLIT_KMS_PRESENTATION_FAILED;
+}
+
 const char *blit_kms_burn_in_unavailable(const BlitKms *kms, int index)
 {
     const char *reason = blit_kms_presentation_unavailable(kms, index);

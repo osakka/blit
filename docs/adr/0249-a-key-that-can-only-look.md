@@ -34,8 +34,11 @@ closed to it until someone marks it.
   Counts of frames and input events are out: asked often, they show when
   someone is typing. So `/v1/diagnostics/runtime` is not marked, nor
   `/v1/displays`, whose power, brightness and revision move with a hand at the
-  machine. `/v1/health` was made instead: status, uptime, and each display's
-  connector, size and whether it is presenting.
+  machine. `/v1/health` was made instead: status, uptime, and the connector
+  and size of each display seen since the start, with whether it has failed. A
+  display that is switched off or unplugged stays listed without a fault: many
+  monitors leave the cable when switched off, so its going would say someone
+  went.
 - **It is not the full key to any other check.** Admission of a request's body
   (SR-17), uploads and the update route ask for the full key as before, so a
   request with this one is answered from its header block alone.
