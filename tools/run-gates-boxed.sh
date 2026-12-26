@@ -6,8 +6,8 @@
 # The box starts it as root, which may be the root of a user namespace; no
 # network and no sudo are needed. `all` and `renderer-gles` run as an account
 # without rights, as a developer runs them, then the `root` suite as root. The
-# checkout is given to that account. The last line names the gates no part of
-# this ran for want of root or systemd: they are not covered by a pass.
+# checkout is given to that account. A gate left out for want of root or of
+# systemd is a failure here: the box is meant to have what they need.
 #
 # Beforehand: the packages in tools/build-env/packages, Hibr's package, and
 # its source at packaging/HIBR_VERSION in build/hibr-VERSION (or
@@ -31,16 +31,17 @@ uid=$(id -u "$account") gid=$(id -g "$account")
 [ "$(stat -c %u /tmp)" = 0 ] || mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp ||
     { echo "run-gates-boxed: /tmp is not root's here, and no other could be mounted" >&2; exit 2; }
 
-scratch=$(mktemp -d /tmp/blit-boxed.XXXXXX)
+# Short: a socket's path holds 107 bytes, and gates nest directories.
+scratch=$(mktemp -d /tmp/box.XXXX)
 trap 'rm -rf "$scratch"' EXIT
 chmod 0755 "$scratch"
-mkdir "$scratch/home" "$scratch/tmp" "$scratch/log"
-chown "$uid:$gid" "$scratch/home" "$scratch/tmp"
+mkdir "$scratch/home" "$scratch/log"
+chown "$uid:$gid" "$scratch/home"
 chown -R "$uid:$gid" "$ROOT"
 
 as_account() {
     setpriv --reuid="$uid" --regid="$gid" --clear-groups -- env \
-        HOME="$scratch/home" TMPDIR="$scratch/tmp" USER="$account" LOGNAME="$account" SHELL=/bin/bash "$@"
+        HOME="$scratch/home" TMPDIR=/tmp USER="$account" LOGNAME="$account" SHELL=/bin/bash "$@"
 }
 as_root() {
     # The checkout is the account's; git asks before it reads another's.
@@ -63,11 +64,17 @@ part all as_account tools/run-gates.sh all
 part renderer-gles as_account tools/run-gates.sh renderer-gles
 part root as_root tools/run-gates.sh root
 
-left=$(sed -n 's/^run-gates: LEFT OUT for want of root[^:]*: *//p' "$scratch/log/root")
+# `all` leaves out what needs root, and `root` has run that since.
+passed_as_root=$(awk '$2 == "PASS" { print $1 }' "$scratch/log/root")
+left=''
+for gate in $(sed -n 's/^run-gates: LEFT OUT for want of root[^:]*: *//p' "$scratch/log/all" "$scratch/log/root"); do
+    printf '%s\n' "$passed_as_root" | grep -qx "$gate" || left="$left $gate"
+done
+[ -z "$left" ] || failed="$failed left-out"
 printf '\n'
 if [ -z "$failed" ]; then
-    printf 'RUN_GATES_BOXED_PASS parts=all,renderer-gles,root left_out=%s\n' "${left:-none}"
+    echo 'RUN_GATES_BOXED_PASS parts=all,renderer-gles,root left_out=none'
     exit 0
 fi
-printf 'RUN_GATES_BOXED_FAIL failed:%s left_out=%s\n' "$failed" "${left:-none}"
+printf 'RUN_GATES_BOXED_FAIL failed:%s left_out:%s\n' "$failed" "${left:- none}"
 exit 1

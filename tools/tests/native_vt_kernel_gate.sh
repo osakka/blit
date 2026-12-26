@@ -1,12 +1,20 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-kernel=${BLIT_QEMU_KERNEL:-}
-busybox=${BLIT_QEMU_BUSYBOX:-}
-modules=${BLIT_QEMU_MODULES:-}
-if [ ! -r "$kernel" ] || [ ! -x "$busybox" ] ||
-   [ ! -r "$modules/kernel/drivers/input/evdev.ko" ] ||
-   [ ! -r "$modules/kernel/drivers/input/misc/uinput.ko" ]; then
+# Debian's own, where installed (tools/build-env/packages), unless named.
+installed=$(ls /boot/vmlinuz-*-amd64 2>/dev/null | sort -V | tail -1)
+kernel=${BLIT_QEMU_KERNEL:-$installed}
+busybox=${BLIT_QEMU_BUSYBOX:-/usr/bin/busybox}
+modules=${BLIT_QEMU_MODULES:-/lib/modules/${kernel#*/vmlinuz-}}
+# put_module NAME DIRECTORY: a module of the kernel's, unpacked.
+put_module() {
+    if [ -r "$modules/kernel/$1.ko" ]; then cp "$modules/kernel/$1.ko" "$2/"
+    else xz -dc "$modules/kernel/$1.ko.xz" >"$2/$(basename "$1").ko"; fi
+}
+has_module() { [ -r "$modules/kernel/$1.ko" ] || [ -r "$modules/kernel/$1.ko.xz" ]; }
+if [ ! -r "$kernel" ] || [ ! -x "$busybox" ] || ldd "$busybox" >/dev/null 2>&1 ||
+   ! command -v qemu-system-x86_64 >/dev/null || ! command -v cpio >/dev/null ||
+   ! has_module drivers/input/evdev || ! has_module drivers/input/misc/uinput; then
     echo 'VT_KERNEL_SKIP needs BLIT_QEMU_KERNEL, static BLIT_QEMU_BUSYBOX, BLIT_QEMU_MODULES (matching kernel module tree)'
     exit 77
 fi
@@ -18,8 +26,8 @@ cp "$busybox" "$work/root/bin/busybox"
 ln -s busybox "$work/root/bin/sh"
 cp "$root/tools/probes/qemu_vt_kernel_init.sh" "$work/root/init"
 chmod +x "$work/root/init"
-cp "$modules/kernel/drivers/input/evdev.ko" "$work/root/evdev.ko"
-cp "$modules/kernel/drivers/input/misc/uinput.ko" "$work/root/uinput.ko"
+put_module drivers/input/evdev "$work/root"
+put_module drivers/input/misc/uinput "$work/root"
 executables="$work/root/vt-kernel-gate"
 if [ "${BLIT_VT_SERVER_TEST:-0}" = 1 ]; then
     binary=${BLIT_GATE_BINARY:-$root/build/blit/blit-server}
@@ -35,10 +43,10 @@ if [ "${BLIT_VT_SERVER_TEST:-0}" = 1 ]; then
     cp "$binary" "$work/root/blit-server"
     cp "$root/assets/fonts/Blit-Terminus16.psf" "$work/root/font.psf"
     for module in drm drm_kms_helper drm_ttm_helper drm_vram_helper; do
-        cp "$modules/kernel/drivers/gpu/drm/$module.ko" "$work/root/$module.ko"
+        put_module "drivers/gpu/drm/$module" "$work/root"
     done
-    cp "$modules/kernel/drivers/gpu/drm/ttm/ttm.ko" "$work/root/ttm.ko"
-    cp "$modules/kernel/drivers/gpu/drm/tiny/bochs.ko" "$work/root/bochs.ko"
+    put_module drivers/gpu/drm/ttm/ttm "$work/root"
+    put_module drivers/gpu/drm/tiny/bochs "$work/root"
     executables="$executables $work/root/vt-server-gate $work/root/blit-server"
 fi
 for library in $(ldd $executables | awk '{if ($3 ~ /^\//) print $3; else if ($1 ~ /^\// && $1 !~ /:$/) print $1}' | sort -u); do
@@ -50,7 +58,7 @@ done
 (cd "$work/root" && find . -print0 | cpio --null -o --format=newc > "$work/initramfs.cpio")
 echo "VT_KERNEL_EVIDENCE=$work"
 status=0
-timeout 45s qemu-system-x86_64 -M q35 -m 256 -smp 1 \
+timeout 240s qemu-system-x86_64 -M q35 -m 256 -smp 1 \
     -kernel "$kernel" -initrd "$work/initramfs.cpio" \
     -append 'quiet loglevel=3 console=ttyS0 init=/init blit_vt_test=1 panic=-1' \
     -display none -serial stdio -monitor none -no-reboot > "$work/serial.log" 2>&1 || status=$?

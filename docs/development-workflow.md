@@ -157,15 +157,14 @@ a function there, `suite_<name>`, listing its gates):
   in the build environment;
 - **timing** -- measured cadence, frame rate, the bounded PTY soak, the
   baseline sampler, and, with `BLIT_GATE_LIVE`, the live-host gates;
-- **root** -- the ten gates of the suites above that run Blit as root, and no
+- **root** -- the nine gates of the suites above that run Blit as root, and no
   others, for a run as root beside `all` as a user.
 
 `tools/run-gates-boxed.sh` is all of it in a sealed test box, from one command
 that starts as root (of a user namespace, if the box is one; no `sudo`, no
 network): it builds, runs `all` and `renderer-gles` as an account without
-rights and `root` as root, and has one exit status. Its last line names the
-gates it left out: `service_boundary_gate.rb` needs a running systemd, so a
-change to the unit needs that gate run on a real host. `/` and `/tmp` must be
+rights and `root` as root, and has one exit status. A gate left out for want
+of root or systemd fails it. `/` and `/tmp` must be
 root's there, or `/tmp` is replaced: Blit keeps glyphs and keys only under
 directories that are root's.
 
@@ -533,8 +532,10 @@ fix or instrument that boundary before the next cycle.
 ## Service-boundary regression
 
 `ruby tools/tests/service_boundary_gate.rb --static` verifies the shipped
-unit policy. Without `--static`, it needs local systemd/passwordless sudo and
-uses isolated transient units: real socket visibility and restart limiting.
+unit policy. Without `--static`, it uses the host's systemd in isolated
+transient units, or, without one or without `sudo`, `systemd_guest.sh`: a QEMU
+guest (no KVM, root or network) with systemd as PID 1, where the shipped unit
+itself is started: real socket visibility and restart limiting.
 `session_log_gate.rb` verifies private default log directories through API
 sessions; both belong to the lifecycle suite. Neither test changes the live
 display host or edits Hibr. See ADR 0167.

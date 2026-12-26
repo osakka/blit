@@ -154,6 +154,8 @@ gate_timeout() {
     case $1 in
     terminal_soak_gate.rb) echo $(( ${BLIT_SOAK_SECONDS:-120} + 300 )) ;;
     package_artifact_gate.sh) echo 1200 ;;
+    # A guest without KVM, whose service is started three times 10 s apart.
+    service_boundary_gate.rb) echo 600 ;;
     output_occupancy_gate.rb|restart_after_update_gate.rb|hibr_identity_refresh_gate.rb) echo 600 ;;
     # CPU-bound, not waiting: 170 to 235 s alone and past 300 s when several
     # gates share the machine, so the default is too tight for it.
@@ -349,7 +351,7 @@ needs_root() {
     case $1 in
     auxiliary_native_gate.rb|auxiliary_desktop_gate.rb|auxiliary_policy_gate.rb|\
     login_desktop_observer_gate.rb|login_identity_gate.rb|login_manager_gate.sh|\
-    login_policy_gate.rb|session_user_secrets_gate.sh|service_boundary_gate.rb|\
+    login_policy_gate.rb|session_user_secrets_gate.sh|\
     restart_after_update_gate.rb) return 0 ;;
     esac
     return 1
@@ -725,7 +727,8 @@ suite_hibr() {
 suite_lifecycle() {
     run_gate native_child_provider_gate.rb ruby tools/tests/native_child_provider_gate.rb
     run_gate api_command_report_gate.rb ruby tools/tests/api_command_report_gate.rb
-    run_gate service_boundary_gate.rb ruby tools/tests/service_boundary_gate.rb
+    run_gate systemd_guest_gate.sh sh tools/tests/systemd_guest_gate.sh
+    run_serial_gate service_boundary_gate.rb ruby tools/tests/service_boundary_gate.rb
     run_gate session_log_gate.rb ruby tools/tests/session_log_gate.rb
     run_gate tcc_fault_trace_gate.rb ruby tools/tests/tcc_fault_trace_gate.rb
     run_gate auxiliary_policy_gate.rb ruby tools/tests/auxiliary_policy_gate.rb

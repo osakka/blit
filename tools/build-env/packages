@@ -48,6 +48,14 @@ iproute2
 procps
 groff-base
 python3-pil
+# systemd_guest.sh (service_boundary_gate) and native_vt_kernel_gate: a guest
+# with Debian's kernel, and systemd in it
+qemu-system-x86
+linux-image-amd64
+systemd
+dbus
+cpio
+busybox-static
 # update_restart_gate (ADR 0232) talks to the server with curl
 curl
 # update_pair_gate (ADR 0232): what blit's install needs at runtime

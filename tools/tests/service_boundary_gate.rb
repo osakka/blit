@@ -1,5 +1,7 @@
 #!/usr/bin/env ruby
-# Exercise the shipped service policy using isolated local systemd units.
+# Exercise the shipped service policy on a real systemd: this host's, in
+# isolated units, or, where none runs or root is not to be had, the one
+# systemd_guest.sh boots in QEMU. There the shipped unit itself is started.
 require 'open3'
 require 'socket'
 require 'timeout'
@@ -21,9 +23,12 @@ if ARGV.include?('--static')
   puts 'SERVICE_POLICY_PASS root=intentional tmp=shared restart=3_per_60s_10s headless=allowed'
   exit
 end
-# A box without systemd has nothing to ask, root or not.
+GUEST=ENV['BLIT_SYSTEMD_GUEST']=='1'
 unless File.directory?('/run/systemd/system') && gate_root?
-  puts 'SERVICE_BOUNDARY_SKIP requires=local_systemd_sudo';exit 77
+  raise 'the guest runs no systemd' if GUEST
+  guest=File.join(__dir__,'systemd_guest.sh')
+  exec('sh',guest) if system('sh',guest,'--check')
+  puts 'SERVICE_BOUNDARY_SKIP requires=local_systemd_sudo or what systemd_guest.sh names';exit 77
 end
 units=[]
 begin
@@ -36,7 +41,7 @@ begin
     Open3.popen3(*gate_root_argv('systemd-run'),'--quiet','--pipe','--wait','--collect',
       "--unit=#{name}","--property=User=#{Process.uid}","--property=PrivateTmp=#{private_tmp}",
       '/usr/bin/ruby','-rsocket','-e',code,path,private_tmp) do |input,output,error,wait|
-      Timeout.timeout(8) do
+      Timeout.timeout(60) do
         raise "fixture not ready: #{error.read}" unless output.gets&.strip=='ready'
         if private_tmp=='true'
           raise 'private tmp negative control leaked socket' if File.exist?(path)
@@ -49,11 +54,14 @@ begin
       end
     end
   end
-  name="blit-retry-#{SecureRandom.hex(6)}";units<<name
+  # The unit as shipped, in the guest, whose /usr/bin/blit only fails; on a
+  # host, which may run the real one, a unit with its values.
+  name=GUEST ? 'blit' : "blit-retry-#{SecureRandom.hex(6)}";units<<name
   args=%w[Restart RestartSec StartLimitIntervalSec StartLimitBurst].map{|key|"--property=#{key}=#{value(unit,key)}"}
-  out,err,status=Open3.capture3(*gate_root_argv('systemd-run'),'--quiet',"--unit=#{name}",*args,'/bin/false')
+  start=GUEST ? %w[systemctl start --no-block blit] : ['systemd-run','--quiet',"--unit=#{name}",*args,'/bin/false']
+  _,err,status=Open3.capture3(*gate_root_argv(*start))
   raise "retry fixture start failed: #{err}" unless status.success?
-  Timeout.timeout(45) do
+  Timeout.timeout(120) do
     loop do
       state,err,status=Open3.capture3('systemctl','show',name,'-p','ActiveState','-p','SubState','-p','NRestarts')
       raise "retry state unavailable: #{err}" unless status.success?
@@ -64,7 +72,8 @@ begin
       sleep 0.2
     end
   end
-  puts 'SERVICE_BOUNDARY_PASS socket=shared_same_uid private_tmp_negative=hidden restart=failed_after_three_starts'
+  puts 'SERVICE_BOUNDARY_PASS socket=shared_same_uid private_tmp_negative=hidden ' \
+       "restart=failed_after_three_starts unit=#{GUEST ? 'shipped' : 'its_values'}"
 ensure
   units.each do |name|
     system(*gate_root_argv('systemctl'),'stop',name,out:File::NULL,err:File::NULL)
