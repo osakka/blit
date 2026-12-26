@@ -488,6 +488,20 @@ def x_milestone_c_steps(desk, lines_to, log, why, said, key, click, route):
     desk.send('WINDOW size 1 400 300 activated')
     said('configure 400x300')
 
+    # The desktop ends them itself, unasked (a click on another window, a
+    # game put over it): the program has them no more, and asking again is
+    # said again. Its request was dropped while the compositor still counted
+    # it as full screen, and a game stayed in its window.
+    for asked, word, state in ((KEY_F, 'fullscreen', 'state fullscreen focused'),
+                               (KEY_X, 'maximize', 'state maximized-vert maximized-horz focused')):
+        for _ in range(2):
+            key(asked)
+            desk.lines(['WINDOW %s 1 on' % word], why=why)
+            desk.send('WINDOW size 1 1000 700 %s activated' % ('maximized' if word == 'maximize' else word))
+            said(state)
+            desk.send('WINDOW size 1 400 300 activated')
+            said('state focused')
+
     # _NET_WM_MOVERESIZE (G, H): sent while the press that asked is held,
     # `WINDOW move 1` and `WINDOW resize 1 bottom-right`; with no press down
     # (R), ignored and logged.

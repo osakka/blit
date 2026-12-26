@@ -6129,7 +6129,7 @@ static void toplevel_set_min_size(struct wl_client *client, struct wl_resource *
    configure stands. */
 static void toplevel_maximize(struct bc_xdg *x, int on)
 {
-    if (x->maximize == on) return;
+    if (x->maximize == on && x->size_maximized == on) return;
     x->maximize = on;
     if (x->id) bc_wire_line(&x->server->wire, "WINDOW maximize %u %s", x->id, on ? "on" : "off");
 }
@@ -11196,8 +11196,10 @@ static void x_state_request(struct bc_server *s, xcb_client_message_event_t *ev)
         return;
     }
     /* Only the states it names: the others stand as they are. */
-    if ((named & BC_XS_FULLSCREEN) && ((bits & BC_XS_FULLSCREEN) != 0) != (x->fullscreen != 0))
-        window_set_fullscreen(x, (bits & BC_XS_FULLSCREEN) != 0);
+    if (named & BC_XS_FULLSCREEN) {
+        int on = (bits & BC_XS_FULLSCREEN) != 0;
+        if (on != (x->fullscreen != 0) || on != (x->size_fullscreen != 0)) window_set_fullscreen(x, on);
+    }
     if (named & BC_XS_MAXIMIZED) toplevel_maximize(x, (bits & BC_XS_MAXIMIZED) == BC_XS_MAXIMIZED);
 }
 
@@ -12304,6 +12306,12 @@ static void handle_line(struct bc_server *s, const char *line)
             x->size_fullscreen == l.fullscreen && x->size_maximized == l.maximized &&
             x->size_activated == l.activated && x->size_tiled == l.tiled)
             return;
+        /* What the desktop has given or taken is what the program has, also
+           when it was not asked: a game whose full screen the desktop ended
+           asks again, and was not heard while it was still counted as
+           having it. */
+        if (x->size_fullscreen != l.fullscreen) x->fullscreen = l.fullscreen;
+        if (x->size_maximized != l.maximized) x->maximize = l.maximized;
         x->size_told = 1;
         x->size_w = l.width;
         x->size_h = l.height;
