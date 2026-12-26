@@ -15,13 +15,31 @@
 #
 #   gate_env_setup                     # gate_display_setup does this
 #   env $GATE_SERVER_ENV BLIT_PSF_FONT="$FONT" $GATE_DISPLAY_ENV "$BINARY" "$port" &
-#   sudo -n env $GATE_SERVER_ENV ...   # the same for a server run as root
+#   $GATE_ROOT env $GATE_SERVER_ENV ...  # the same for a server run as root
 #   gate_env_cleanup                   # gate_display_cleanup does this
 #
 # $GATE_SERVER_ENV starts with env's -u options, so it comes first after env,
 # and the gate's own NAME=value words come after it -- never as assignments in
 # front of env, which step 1 would remove again. $! of `env ... &` is the
 # server: env execs it.
+
+# What makes a command root's: sudo, or nothing when the gate is root already
+# (a test box may start the gates as the root of a user namespace, without
+# sudo in it). gate_has_root: whether that works.
+GATE_ROOT='sudo -n'
+[ "$(id -u)" != 0 ] || GATE_ROOT=
+gate_has_root() { [ -z "$GATE_ROOT" ] || sudo -n true >/dev/null 2>&1; }
+
+# The account without rights: nobody, or daemon where this user namespace has
+# no id for nobody.
+gate_user() {
+	for gate_user_name in nobody daemon; do
+		gate_user_id=$(id -u "$gate_user_name" 2>/dev/null) || continue
+		awk -v id="$gate_user_id" 'id >= $1 && id < $1 + $3 { found = 1 } END { exit !found }' \
+			/proc/self/uid_map && { printf '%s\n' "$gate_user_name"; return 0; }
+	done
+	return 1
+}
 
 gate_env_setup() {
 	GATE_ENV_INPUT=$(mktemp -d "${TMPDIR:-/tmp}/blit-gate-no-input.XXXXXX") || return 1

@@ -23,7 +23,12 @@
 #
 #   gate_spawn(env, BINARY, PORT.to_s, out: log)      # Process.spawn
 #   spawn(*gate_sudo_argv(env, BINARY, PORT.to_s))    # a server run as root
+#
+# Root comes from sudo, or from being root already: a test box may start the
+# gates as the root of a user namespace, with no sudo in it (gate_root?,
+# gate_root_argv). GATE_USER is the account without rights they sign in.
 
+require 'etc'
 require 'fileutils'
 require 'tmpdir'
 
@@ -67,9 +72,27 @@ def gate_spawn(extra, *argv, **options)
   Process.spawn(GateEnv.server(extra), *argv, unsetenv_others: true, **options)
 end
 
+def gate_root_argv(*argv) = Process.uid.zero? ? argv : ['sudo', '-n', *argv]
+
+# Whether this gate can do something as root.
+def gate_root?
+  Process.uid.zero? || system('sudo', '-n', 'true', out: File::NULL, err: File::NULL) == true
+end
+
+# nobody; or daemon where the user namespace has no id for nobody, which the
+# kernel then refuses to become.
+GATE_USER = %w[nobody daemon].filter_map { |name| Etc.getpwnam(name) rescue nil }.find do |account|
+  %w[uid gid].all? do |kind|
+    File.readlines("/proc/self/#{kind}_map").any? do |line|
+      first, _, count = line.split.map(&:to_i)
+      account.public_send(kind).between?(first, first + count - 1)
+    end
+  end
+end
+
 # sudo's env_reset already hands root a fresh environment; the -u words keep
 # anything a sudoers env_keep would carry over out of it as well.
 def gate_sudo_argv(extra, *argv)
   unset = ENV.keys.select { |name| GateEnv.foreign?(name) }.flat_map { |name| ['-u', name] }
-  ['sudo', '-n', 'env', *unset, *GateEnv.explicit(extra).map { |k, v| "#{k}=#{v}" }, *argv]
+  [*gate_root_argv('env'), *unset, *GateEnv.explicit(extra).map { |k, v| "#{k}=#{v}" }, *argv]
 end

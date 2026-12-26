@@ -13,7 +13,7 @@ log=${TMPDIR:-/tmp}/blit-login-gate.$$.log
 osc_dir=
 pid=
 
-if ! sudo -n true >/dev/null 2>&1; then
+if ! gate_has_root; then
     printf 'LOGIN_MANAGER_GATE_SKIP root_service=required\n'
     exit 77
 fi
@@ -22,7 +22,7 @@ cleanup()
 {
     gate_display_cleanup
     if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
-        sudo -n kill -TERM "${pid}" 2>/dev/null || true
+        $GATE_ROOT kill -TERM "${pid}" 2>/dev/null || true
         wait "${pid}" 2>/dev/null || true
     fi
     rm -f "$log"
@@ -30,7 +30,7 @@ cleanup()
 }
 trap cleanup EXIT INT TERM
 
-sudo -n env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
+$GATE_ROOT env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_LOGIN_COMMAND=/bin/true BLIT_LOGIN_SCRIPT='' \
     BLIT_LOGIN_AUTOSTART=0 BLIT_AUTH_TOKEN="$token" \
     "$binary" "$port" >"$log" 2>&1 &
@@ -78,7 +78,7 @@ code=$(curl --silent --show-error -o /dev/null -w '%{http_code}' \
     -H "Authorization: Bearer $token" -X DELETE \
     "http://127.0.0.1:$port/v1/login")
 test "$code" = 204
-sudo -n kill -TERM "$pid" 2>/dev/null || true
+$GATE_ROOT kill -TERM "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 pid=
 
@@ -105,7 +105,7 @@ exec sleep 60
 EOF_LOGIN
 chmod 755 "$osc_dir/login"
 port=$(gate_port "${BLIT_LOGIN_PORT:-19210}")
-sudo -n env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
+$GATE_ROOT env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_LOGIN_COMMAND="$osc_dir/login" BLIT_LOGIN_SCRIPT='' \
     BLIT_LOGIN_AUTOSTART=0 BLIT_AUTH_TOKEN="$token" \
     "$binary" "$port" >"$log" 2>&1 &

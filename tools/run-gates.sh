@@ -34,7 +34,9 @@ Suites (from docs/development-workflow.md "Required gates"):
   lifecycle   restart, shutdown, supervised update handling
   packaging   the .deb artifact gate (needs BLIT_GATE_PACKAGE)
   timing      measured presentation cadence and the bounded PTY soak
-  all         every suite above
+  root        the gates of the suites above that need root, and no others;
+              for a run as root beside `all` as a user (run-gates-boxed.sh)
+  all         every suite above; as root, or with sudo, `root` is in it
 
 The display is native KMS on the DRM mock (ADR 0184); BLIT_GATE_BACKEND=gles
 runs the same suites through the GLES compositor (surfaceless, needs EGL).
@@ -192,6 +194,8 @@ gpid=''
 cursuite=''
 
 skip_gate() {
+    # The root suite is its gates alone; what else is skipped is not its to say.
+    [ -z "$ONLY_ROOT" ] || return 0
     idx=$((idx + 1))
     [ "$MODE" != worker ] || return 0
     skip=$((skip + 1))
@@ -340,12 +344,27 @@ backend_independent() {
 }
 ONLY_SENSITIVE=''
 
+# Gates that run Blit as root, or do more when they can.
+needs_root() {
+    case $1 in
+    auxiliary_native_gate.rb|auxiliary_desktop_gate.rb|auxiliary_policy_gate.rb|\
+    login_desktop_observer_gate.rb|login_identity_gate.rb|login_manager_gate.sh|\
+    login_policy_gate.rb|session_user_secrets_gate.sh|service_boundary_gate.rb|\
+    restart_after_update_gate.rb) return 0 ;;
+    esac
+    return 1
+}
+ONLY_ROOT=''
+
 gate_lane() {
     lane=$1
     name=$2
     shift 2
     # Left out of every mode alike, so the task numbers still agree.
     if [ -n "$ONLY_SENSITIVE" ] && backend_independent "$name"; then
+        return 0
+    fi
+    if [ -n "$ONLY_ROOT" ] && ! needs_root "$name"; then
         return 0
     fi
     idx=$((idx + 1))
@@ -779,7 +798,7 @@ fi
 for argument in "$@"; do
     case "$argument" in
         -h|--help) usage ;;
-        schema|terminal|font|renderer|renderer-gles|hibr|lifecycle|packaging|timing|all) ;;
+        schema|terminal|font|renderer|renderer-gles|hibr|lifecycle|packaging|timing|root|all) ;;
         fake) [ -n "$FAKE_SUITE" ] || { echo "run-gates: unknown suite 'fake'" >&2; usage; } ;;
         *) echo "run-gates: unknown suite '$argument'" >&2; usage ;;
     esac
@@ -820,6 +839,11 @@ run_suite() {
         ONLY_SENSITIVE=1
         suite_renderer
         ONLY_SENSITIVE=''
+        ;;
+    root)
+        ONLY_ROOT=1
+        suite_renderer; suite_hibr; suite_lifecycle
+        ONLY_ROOT=''
         ;;
     *) "suite_$1" ;;
     esac

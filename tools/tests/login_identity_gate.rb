@@ -12,7 +12,7 @@ require 'fcntl'
 # with the defaults it wrote /var/lib/blit on the build host (the marker
 # left there turned a later GLES gate's server to the CPU).
 GATE_STATE = Dir.mktmpdir('blit-gate-state')
-at_exit { system('sudo', '-n', 'rm', '-rf', GATE_STATE, out: File::NULL, err: File::NULL) }
+at_exit { system(*gate_root_argv('rm', '-rf', GATE_STATE), out: File::NULL, err: File::NULL) }
 require_relative 'gate_port'
 require_relative 'gate_server'
 require_relative 'glyph_store_fixture'
@@ -21,7 +21,7 @@ ROOT = File.expand_path('../..', __dir__)
 BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server'))
 PORT = gate_port(19487)
 BASE = URI("http://127.0.0.1:#{PORT}")
-unless Process.uid.zero? || system('sudo', '-n', 'true', out:File::NULL, err:File::NULL)
+unless gate_root?
   puts 'LOGIN_IDENTITY_SKIP root_fixture=required'; exit 77
 end
 def request(method, path, body=nil)
@@ -43,7 +43,7 @@ def until_ready
 end
 def stop
   return unless $pid
-  system('sudo','-n','kill','-TERM',$pid.to_s,out:File::NULL,err:File::NULL)
+  system(*gate_root_argv('kill','-TERM',$pid.to_s),out:File::NULL,err:File::NULL)
   Timeout.timeout(10){Process.wait($pid)} rescue nil
   $pid=nil
 end
@@ -75,21 +75,22 @@ Dir.mktmpdir('blit-login-identity') do |root|
       'BLIT_INPUT_ROOT'=>File.join(root,'input'),'BLIT_SETTINGS'=>'ignore',
       'BLIT_LOGIN_AUTOSTART'=>'1','BLIT_LOGIN_COMMAND'=>fixture,
       'BLIT_LOGIN_SCRIPT'=>'','BLIT_AUTH_TOKEN'=>'identity-gate-admin',
+      'BLIT_GATE_UID'=>GATE_USER.uid.to_s,'BLIT_GATE_GID'=>GATE_USER.gid.to_s,
       'BLIT_GATE_IDENTITY_MODE'=>mode,'BLIT_GATE_TARGET'=>target,'BLIT_GATE_RESULT'=>result}
     env['BLIT_GATE_HOOK']=hook
     env['BLIT_LOGIN_SESSION_COMMAND']='/bin/false' if mode=='custom'
     glyph_store=nil
     if %w[desktop waiting].include?(mode)
       # Root's own store, in a directory of root's under the sticky /tmp.
-      glyph_store=IO.popen(%w[sudo -n mktemp -d /tmp/blit-glyph-identity.XXXXXX],&:read).strip
-      at_exit { system('sudo','-n','rm','-rf',glyph_store,out:File::NULL,err:File::NULL) }
+      glyph_store=IO.popen(gate_root_argv(*%w[mktemp -d /tmp/blit-glyph-identity.XXXXXX]),&:read).strip
+      at_exit { system(*gate_root_argv('rm','-rf',glyph_store),out:File::NULL,err:File::NULL) }
       # The throwaway public key as root holds a release key: root's, in a
       # directory no one else can write (the strict key check).
-      keys_dir=IO.popen(%w[sudo -n mktemp -d /tmp/blit-glyph-keys.XXXXXX],&:read).strip
-      at_exit { system('sudo','-n','rm','-rf',keys_dir,out:File::NULL,err:File::NULL) }
-      system('sudo','-n','install','-m','0644','-o','root','-g','root',
-             File.join(glyph_keys[:keys],'gate-1.pub'),keys_dir) or raise 'the gate key was not installed'
-      system('sudo','-n','chmod','0755',keys_dir) or raise 'chmod'
+      keys_dir=IO.popen(gate_root_argv(*%w[mktemp -d /tmp/blit-glyph-keys.XXXXXX]),&:read).strip
+      at_exit { system(*gate_root_argv('rm','-rf',keys_dir),out:File::NULL,err:File::NULL) }
+      system(*gate_root_argv('install','-m','0644','-o','root','-g','root',
+             File.join(glyph_keys[:keys],'gate-1.pub'),keys_dir)) or raise 'the gate key was not installed'
+      system(*gate_root_argv('chmod','0755',keys_dir)) or raise 'chmod'
       env['BLIT_GLYPH_STORE']=glyph_store; env['BLIT_GLYPH_KEYS_DIR']=keys_dir
     end
     log=File.join(root,"#{mode}.log")
@@ -107,21 +108,21 @@ Dir.mktmpdir('blit-login-identity') do |root|
     end
     identity=login.fetch('identity')
     if glyph_store
-      a,=GlyphStoreFixture.import(PORT,'identity-gate-admin','x-nobody',nobody_set,scope:'users/65534')
+      a,=GlyphStoreFixture.import(PORT,'identity-gate-admin','x-nobody',nobody_set,scope:"users/#{GATE_USER.uid}")
       b,=GlyphStoreFixture.import(PORT,'identity-gate-admin','x-root',root_set,scope:'users/0')
-      check(a==201 && b==201,"glyph sets for uid 65534 and root imported (#{a}, #{b})")
+      check(a==201 && b==201,"glyph sets for uid #{GATE_USER.uid} and root imported (#{a}, #{b})")
       seen=request('GET',"/v1/fonts/sets?session=#{login.dig('session','id')}")['sets'].map{|e|e['id']}
       $glyph_views[mode]=seen.grep(/\Ax-/).sort
       want=mode=='desktop' ? %w[x-nobody] : []
       check($glyph_views[mode]==want,"#{mode}: the login session's glyph view is #{$glyph_views[mode]}, not #{want}")
     end
     if expected=='verified'
-      check(identity['uid']==65534 && identity['gid']==65534,'identity not the real dropped credentials')
+      check(identity['uid']==GATE_USER.uid && identity['gid']==GATE_USER.gid,'identity not the real dropped credentials')
       check(identity['session_kind']==mode && identity['sender_pid']>1,'selected kind or sender PID missing')
       check(login.dig('session','hibr_desktop','role')=='none','identity incorrectly claims desktop ownership')
       Timeout.timeout(8){sleep 0.03 until !File.read(result).empty?}
       signed=mode=='desktop' ? '1' : 'absent'
-      check(File.read(result).strip=="0:absent:65534:#{signed}","capability/admin-token leak or sign-in signal wrong: #{File.read(result).strip}")
+      check(File.read(result).strip=="0:absent:#{GATE_USER.uid}:#{signed}","capability/admin-token leak or sign-in signal wrong: #{File.read(result).strip}")
     else
       check(%w[uid gid sender_pid session_kind].all?{|k|identity[k].nil?},'unverified metadata exposed as trusted')
       reasons={'root'=>'root_sender','invalid'=>'invalid_message',

@@ -41,7 +41,7 @@ OLD = '0.0.1'
 HOLD = 15
 
 abort("restart after update gate: missing #{BINARY}") unless File.executable?(BINARY)
-unless Process.uid.zero? || system('sudo', '-n', 'true', out: File::NULL, err: File::NULL)
+unless gate_root?
   puts 'RESTART_AFTER_UPDATE_SKIP root_fixture=required'
   exit 77
 end
@@ -160,7 +160,7 @@ Dir.mktmpdir('blit-restart-after-update') do |root|
   end
   stop = lambda do
     next unless pid
-    system('sudo', '-n', 'kill', '-TERM', pid.to_s, out: File::NULL, err: File::NULL)
+    system(*gate_root_argv('kill', '-TERM', pid.to_s), out: File::NULL, err: File::NULL)
     Timeout.timeout(10) { Process.wait(pid) } rescue nil
     pid = nil
   end
@@ -180,6 +180,7 @@ Dir.mktmpdir('blit-restart-after-update') do |root|
             'BLIT_INPUT_ROOT' => File.join(root, 'input'), 'BLIT_SETTINGS_PATH' => settings,
             'BLIT_LOGIN_AUTOSTART' => '1', 'BLIT_LOGIN_COMMAND' => fixture,
             'BLIT_LOGIN_SCRIPT' => '', 'BLIT_AUTH_TOKEN' => TOKEN,
+            'BLIT_GATE_UID' => GATE_USER.uid.to_s, 'BLIT_GATE_GID' => GATE_USER.gid.to_s,
             'BLIT_GATE_IDENTITY_MODE' => mode, 'BLIT_GATE_TARGET' => target,
             'BLIT_GATE_RESULT' => result, 'BLIT_GATE_HOOK' => hook }
     pid = spawn(*gate_sudo_argv(env, "#{install}/bin/blit-server", PORT.to_s), out: log, err: log)

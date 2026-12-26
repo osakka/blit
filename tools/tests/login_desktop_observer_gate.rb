@@ -12,14 +12,14 @@ require 'open3'
 # with the defaults it wrote /var/lib/blit on the build host (the marker
 # left there turned a later GLES gate's server to the CPU).
 GATE_STATE = Dir.mktmpdir('blit-gate-state')
-at_exit { system('sudo', '-n', 'rm', '-rf', GATE_STATE, out: File::NULL, err: File::NULL) }
+at_exit { system(*gate_root_argv('rm', '-rf', GATE_STATE), out: File::NULL, err: File::NULL) }
 require_relative 'gate_port'
 require_relative 'gate_server'
 ROOT=File.expand_path('../..',__dir__)
 BINARY=ENV.fetch('BLIT_GATE_BINARY',File.join(ROOT,'build/blit/blit-server'))
 PORT=gate_port(ENV.fetch('BLIT_OBSERVER_GATE_PORT','19489'))
 BASE=URI("http://127.0.0.1:#{PORT}")
-unless system('sudo','-n','true',out:File::NULL,err:File::NULL)
+unless gate_root?
   puts 'LOGIN_DESKTOP_OBSERVER_SKIP root_fixture=required';exit 77
 end
 def request(method,path,body=nil)
@@ -47,7 +47,7 @@ def await
 end
 def stop
   return unless $pid
-  system('sudo','-n','kill','-TERM',$pid.to_s,out:File::NULL,err:File::NULL)
+  system(*gate_root_argv('kill','-TERM',$pid.to_s),out:File::NULL,err:File::NULL)
   Timeout.timeout(10){Process.wait($pid)}
   $pid=nil
 end
@@ -80,7 +80,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
     end
     source=<<~HIBR
       strict
-      [ "$EUID" = 65534 ] || exit 3
+      [ "$EUID" = #{GATE_USER.uid} ] || exit 3
       [ "${BLIT_API_TOKEN-absent}" = absent ] || exit 4
       [ "$1" = desktop ] || exit 5
       case "$2" in blit-*-p1|blit-*-p2) ;; *) exit 6 ;; esac
@@ -105,6 +105,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
       'BLIT_LOGIN_AUTOSTART'=>'1','BLIT_AUTH_TOKEN'=>'observer-admin',
       'BLIT_LOGIN_COMMAND'=>File.join(ROOT,'tools/tests/fixtures/login_identity.rb'),
       'BLIT_LOGIN_SCRIPT'=>'','BLIT_HIBR_OBSERVER'=>observer,
+      'BLIT_GATE_UID'=>GATE_USER.uid.to_s,'BLIT_GATE_GID'=>GATE_USER.gid.to_s,
       'BLIT_GATE_IDENTITY_MODE'=>%w[shell waiting].include?(mode) ? mode : 'desktop',
       'BLIT_GATE_HOOK'=>hook,'BLIT_GATE_TARGET'=>target,
       'BLIT_GATE_RESULT'=>result,'BLIT_GATE_OWNER_FILE'=>owner_file}
@@ -127,7 +128,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
       'native role projection differs from fresh verified association')
     check(File.read(startup)=='owner_missing','startup-ordering fixture was not exercised') if mode=='geometry'
     if expected=='ready'
-      check(d.dig('owner','uid')==65534 && d.dig('owner','starttime_ticks').to_i>0,'owner credentials/lifetime absent')
+      check(d.dig('owner','uid')==GATE_USER.uid && d.dig('owner','starttime_ticks').to_i>0,'owner credentials/lifetime absent')
       check(d.dig('owner','pid')==File.read(owner_file).to_i,'wrong native owner bound')
       check(d.dig('client','name')==d['client_name'],'named-client mismatch')
       check(d.dig('client','primary')==(mode!='secondary'),'observer forced primary selection')
@@ -184,7 +185,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
       join=request('POST','/v1/terminal-sessions',body)
       await{File.size(proof)>0}
       details=JSON.parse(File.read(proof))
-      check(details['uid']==65534 && details['gid']==65534 && details['token'].nil?,
+      check(details['uid']==GATE_USER.uid && details['gid']==GATE_USER.gid && details['token'].nil?,
         "join credentials/token boundary failed:#{details}")
       check(details['row']=='-24' && details['column']=='0','explicit native coordinates lost')
       await{request('GET',"/v1/terminal-sessions/#{join['id']}").dig('mouse_reporting','sgr')}
@@ -200,7 +201,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
       # Exercise the read-only physical acceptance client against this known
       # fixture, with quiet intervals longer than the association's TTL.
       out,err,status=Open3.capture3({'BLIT_LIVE'=>BASE.to_s,
-        'BLIT_AUTH_TOKEN'=>'observer-admin','BLIT_EXPECT_UID'=>'65534',
+        'BLIT_AUTH_TOKEN'=>'observer-admin','BLIT_EXPECT_UID'=>GATE_USER.uid.to_s,
         'BLIT_EVIDENCE_DIR'=>File.join(root,'read-only-probe')},
         'ruby',File.join(ROOT,'tools/probes/host_native_association.rb'))
       check(status.success? && out.include?('HOST_NATIVE_ASSOCIATION_PASS'),
@@ -208,7 +209,7 @@ Dir.mktmpdir('blit-login-observe') do |root|
       # Fresh evidence of owner replacement retires the old generation-bound
       # client, without killing either the login or the reported native owner.
       replacement=request('POST','/v1/terminal-sessions',
-        {command:'/bin/sleep',arguments:['30'],user:'nobody',surface:{width:1,height:1}})
+        {command:'/bin/sleep',arguments:['30'],user:GATE_USER.name,surface:{width:1,height:1}})
       File.write(owner_file,replacement['process_id'].to_s)
       await{request('GET','/v1/login').dig('desktop','owner','pid')==replacement['process_id']}
       await{request('GET','/v1/terminal-sessions')['sessions'].none?{|s|s['id']==join['id']}}

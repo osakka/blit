@@ -27,11 +27,11 @@ pid=
 log=
 out=
 
-if ! sudo -n true >/dev/null 2>&1; then
+if ! gate_has_root; then
     printf 'SESSION_USER_SECRETS_GATE_SKIP root_service=required\n'
     exit 77
 fi
-if ! id nobody >/dev/null 2>&1; then
+if ! account=$(gate_user); then
     printf 'SESSION_USER_SECRETS_GATE_SKIP no_nobody_account\n'
     exit 77
 fi
@@ -42,12 +42,12 @@ cleanup()
 {
     gate_display_cleanup
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-        sudo -n kill -TERM "$pid" 2>/dev/null || true
+        $GATE_ROOT kill -TERM "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
     [ -z "$log" ] || rm -f "$log"
     # The children's files are root's and nobody's in a sticky directory.
-    [ -z "$out" ] || sudo -n rm -rf "$out"
+    [ -z "$out" ] || $GATE_ROOT rm -rf "$out"
 }
 trap cleanup EXIT INT TERM
 fail() { echo "SESSION_USER_SECRETS_GATE_FAIL $*" >&2; tail -20 "$log" >&2; exit 1; }
@@ -60,7 +60,7 @@ chmod 1777 "$out"
 
 # sudo records its command line, tokens and all, in SUDO_COMMAND: not in
 # the server's environment (systemd starts it with none).
-sudo -n env -u SUDO_COMMAND $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
+$GATE_ROOT env -u SUDO_COMMAND $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_BIND_ADDRESS=127.0.0.1 BLIT_LOGIN_AUTOSTART=0 BLIT_EXPECT_DESKTOP=0 \
     BLIT_AUTH_TOKEN="$token" BLIT_UPDATE_TOKEN="$update_token" \
     BLIT_SETTINGS_PATH="$out/settings.json" \
@@ -112,7 +112,7 @@ found() {
 
 child own
 child root root
-child nobody nobody
+child nobody "$account"
 
 own=$(found own)
 root_found=$(found root)
@@ -123,7 +123,7 @@ nobody_uid=$(cat "$out/nobody.uid")
 case ",$own," in *,BLIT_API_TOKEN,*) ;; *) fail "own: BLIT_API_TOKEN missing (found: $own)" ;; esac
 [ "$(cat "$out/root.uid")" = 0 ] || fail "root: the child is not root"
 case ",$root_found," in *,BLIT_API_TOKEN,*) ;; *) fail "root: BLIT_API_TOKEN missing (found: $root_found)" ;; esac
-[ "$nobody_uid" = "$(id -u nobody)" ] || fail "nobody: the child runs as uid $nobody_uid"
+[ "$nobody_uid" = "$(id -u "$account")" ] || fail "nobody: the child runs as uid $nobody_uid"
 grep -q '^BLIT_SESSION_ID=' "$out/nobody.env" || fail "nobody: no Blit binding at all (BLIT_SESSION_ID)"
 [ "$nobody_found" = none ] ||
     fail "nobody: a child run as another user holds a root secret, in $nobody_found"

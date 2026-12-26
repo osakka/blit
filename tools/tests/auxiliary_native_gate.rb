@@ -12,7 +12,7 @@ require 'open3'
 # with the defaults it wrote /var/lib/blit on the build host (the marker
 # left there turned a later GLES gate's server to the CPU).
 GATE_STATE = Dir.mktmpdir('blit-gate-state')
-at_exit { system('sudo', '-n', 'rm', '-rf', GATE_STATE, out: File::NULL, err: File::NULL) }
+at_exit { system(*gate_root_argv('rm', '-rf', GATE_STATE), out: File::NULL, err: File::NULL) }
 require_relative 'gate_port'
 require_relative 'gate_server'
 ROOT=File.expand_path('../..',__dir__)
@@ -48,11 +48,16 @@ def native_process_tree(pid)
 rescue Errno::ENOENT,Errno::ESRCH
   []
 end
-unless system('sudo','-n','true',out:File::NULL,err:File::NULL)
+unless gate_root?
   puts 'AUXILIARY_NATIVE_SKIP root_fixture=required';exit 77
 end
+# The desktop is this user's; an account without rights when the gate itself
+# is root, whom Blit's login refuses. `hold` answers its own user only.
+DESKTOP_USER=Process.uid.zero? ? GATE_USER : Struct.new(:uid,:gid).new(Process.uid,Process.gid)
+AS_USER=Process.uid.zero? ? ['setpriv',"--reuid=#{GATE_USER.uid}","--regid=#{GATE_USER.gid}",'--clear-groups','--'] : []
 Dir.mktmpdir('blit-native-auxiliary') do |root|
   pid=nil
+  File.chown(DESKTOP_USER.uid,DESKTOP_USER.gid,root)
   Dir.mkdir(File.join(root,'input'))
   env={'TMPDIR'=>root}
   target=File.join(root,'target.hibr');hook=File.join(root,'hook.hibr')
@@ -109,7 +114,7 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
     'BLIT_LOGIN_PANE_ID'=>'pane-display-1-2','BLIT_LOGIN_AUTOSTART'=>'1',
     'BLIT_LOGIN_COMMAND'=>File.join(ROOT,'tools/tests/fixtures/login_identity.rb'),'BLIT_LOGIN_SCRIPT'=>'',
     'BLIT_GATE_IDENTITY_MODE'=>'desktop','BLIT_GATE_HOOK'=>hook,'BLIT_GATE_TARGET'=>target,
-    'BLIT_GATE_RESULT'=>result,'BLIT_GATE_UID'=>Process.uid.to_s,'BLIT_GATE_GID'=>Process.gid.to_s,
+    'BLIT_GATE_RESULT'=>result,'BLIT_GATE_UID'=>DESKTOP_USER.uid.to_s,'BLIT_GATE_GID'=>DESKTOP_USER.gid.to_s,
     'BLIT_HIBR_OBSERVER'=>observer,'BLIT_HIBR_PLACER'=>placer,'BLIT_AUXILIARY_LAUNCHER'=>launcher}
   log=File.join(root,'server.log')
   begin
@@ -138,9 +143,9 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
     unless ACTUAL_DESKTOP
       # The associated login and Hibr's independently selected primary need
       # not be the same client. Force a nonzero primary origin explicitly.
-      _,err,st=Open3.capture3(env,'/usr/bin/hibr','-c',"#{LOAD}hold primary desktop #{joined['client_name']}")
+      _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold primary desktop #{joined['client_name']}")
       check(st.success?,"native primary selection failed:#{err}")
-      _,err,st=Open3.capture3(env,'/usr/bin/hibr','-c',"#{LOAD}hold move desktop #{joined['client_name']} 0 7")
+      _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold move desktop #{joined['client_name']} 0 7")
       check(st.success?,"native primary offset failed:#{err}")
       await('nonzero primary origin') do
         q=request('GET','/v1/login')['desktop']
@@ -148,7 +153,7 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
         q if client && client['primary'] && client['column']-q['client']['column']==7
       end
       offset=joined.fetch('initial_placement')
-      _,err,st=Open3.capture3(env,'/usr/bin/hibr',File.join(ROOT,'hibr/blit-desktop-place.hibr'),
+      _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr',File.join(ROOT,'hibr/blit-desktop-place.hibr'),
         'desktop',login.dig('desktop','client_name'),joined['client_name'],
         native.dig('owner','pid').to_s,native.dig('owner','starttime_ticks').to_s,
         offset.fetch('row_offset').to_s,offset.fetch('column_offset').to_s)
@@ -187,11 +192,11 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
     await('explicit Blit pane reassignment conflict'){request('GET','/v1/auxiliary-displays')['bindings'][0]['reason']=='managed_pane_assignment_changed'}
     request('PATCH',"/v1/terminal-sessions/#{b['session_id']}",{'pane_id'=>'pane-display-1-1'})
     await('explicit pane restore'){request('GET','/v1/auxiliary-displays')['bindings'][0]['state']=='joined'}
-    _,err,st=Open3.capture3(env,'/usr/bin/hibr','-c',"#{LOAD}hold move desktop #{joined['client_name']} 7 11")
+    _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold move desktop #{joined['client_name']} 7 11")
     check(st.success?,"native user move failed:#{err}")
     sleep 1.4
     check(request('GET','/v1/auxiliary-displays')['bindings'][0]['state']=='joined','user move invalidated confirmed join')
-    _,err,st=Open3.capture3(env,'/usr/bin/hibr','-c',"#{LOAD}hold drop desktop #{joined['client_name']}")
+    _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold drop desktop #{joined['client_name']}")
     check(st.success?,"native release failed:#{err}")
     await('actual released standby remains alive'){request('GET','/v1/auxiliary-displays')['bindings'][0]['reason']=='native_client_absent_release_unknown'}
     request('POST',"/v1/terminal-sessions/#{b['session_id']}/input",{'data'=>'q'})
@@ -213,7 +218,7 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
     owned=defined?(login) && login ? native_process_tree(login['desktop']['owner']['pid']) : []
     request('POST','/v1/control/shutdown') rescue nil
     Timeout.timeout(12){Process.wait(pid)} if pid
-    Open3.capture3(env,'/usr/bin/hibr','-c',"#{LOAD}hold kill desktop")
+    Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold kill desktop")
     Timeout.timeout(5) do
       loop do
         alive=owned.select do |native_pid,ticks|

@@ -11,7 +11,7 @@ ROOT = File.expand_path('../..', __dir__)
 BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server'))
 PORT = gate_port(19486)
 BASE = URI("http://127.0.0.1:#{PORT}")
-ROOT_OK = Process.uid.zero? || system('sudo', '-n', 'true', out: File::NULL, err: File::NULL)
+ROOT_OK = gate_root?
 def request(method, path, body=nil, revision=nil)
   q = {'GET'=>Net::HTTP::Get,'PUT'=>Net::HTTP::Put,'DELETE'=>Net::HTTP::Delete}.fetch(method).new(BASE+path)
   q['Content-Type']='application/json'; q.body=JSON.pretty_generate(body) if body

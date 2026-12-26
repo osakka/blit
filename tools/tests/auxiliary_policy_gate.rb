@@ -11,14 +11,14 @@ require 'fileutils'
 # with the defaults it wrote /var/lib/blit on the build host (the marker
 # left there turned a later GLES gate's server to the CPU).
 GATE_STATE = Dir.mktmpdir('blit-gate-state')
-at_exit { system('sudo', '-n', 'rm', '-rf', GATE_STATE, out: File::NULL, err: File::NULL) }
+at_exit { system(*gate_root_argv('rm', '-rf', GATE_STATE), out: File::NULL, err: File::NULL) }
 require_relative 'gate_port'
 require_relative 'gate_server'
 ROOT = File.expand_path('../..', __dir__)
 BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server'))
 PORT = gate_port(ENV.fetch('BLIT_AUXILIARY_GATE_PORT', '19493'))
 BASE = URI("http://127.0.0.1:#{PORT}")
-unless system('sudo', '-n', 'true', out: File::NULL, err: File::NULL)
+unless gate_root?
   puts 'AUXILIARY_POLICY_SKIP root_fixture=required'
   exit 77
 end
@@ -67,7 +67,7 @@ Dir.mktmpdir('blit-auxiliary') do |root|
   launcher = File.join(root,'blit-session.hibr')
   File.write(launcher, <<~HIBR)
     strict
-    [ "$EUID" = 65534 ] || exit 4
+    [ "$EUID" = #{GATE_USER.uid} ] || exit 4
     [ "${BLIT_API_TOKEN-absent}" = absent ] || exit 5
     [ "${BLIT_AUTH_TOKEN-absent}" = absent ] || exit 6
     [ "$1" = --session ] && [ "$2" = desktop ] && [ "$3" = --standby ] && [ "$4" = --name ] || exit 7
@@ -92,7 +92,7 @@ Dir.mktmpdir('blit-auxiliary') do |root|
   placer = File.join(root,'placer.hibr')
   File.write(placer, <<~HIBR)
     strict
-    [ "$EUID" = 65534 ] && [ "${BLIT_AUTH_TOKEN-absent}" = absent ] || exit 3
+    [ "$EUID" = #{GATE_USER.uid} ] && [ "${BLIT_AUTH_TOKEN-absent}" = absent ] || exit 3
     printf '%s %s\\n' "$6" "$7" > '#{position}'
     printf 'move\\n' >> '#{moves}'
   HIBR
@@ -104,6 +104,7 @@ Dir.mktmpdir('blit-auxiliary') do |root|
     'BLIT_SETTINGS_PATH'=>settings,'BLIT_AUTH_TOKEN'=>'auxiliary-admin','BLIT_PANE_LAYOUT'=>'1x2',
     'BLIT_LOGIN_PANE_ID'=>'pane-display-1-2','BLIT_LOGIN_AUTOSTART'=>'0',
     'BLIT_LOGIN_COMMAND'=>File.join(ROOT,'tools/tests/fixtures/login_identity.rb'),'BLIT_LOGIN_SCRIPT'=>'',
+    'BLIT_GATE_UID'=>GATE_USER.uid.to_s,'BLIT_GATE_GID'=>GATE_USER.gid.to_s,
     'BLIT_GATE_IDENTITY_MODE'=>'desktop','BLIT_GATE_HOOK'=>hook,'BLIT_GATE_TARGET'=>target,
     'BLIT_GATE_RESULT'=>result,'BLIT_GATE_OWNER_FILE'=>owner,
     'BLIT_HIBR_OBSERVER'=>observer,'BLIT_HIBR_PLACER'=>placer,'BLIT_AUXILIARY_LAUNCHER'=>launcher}

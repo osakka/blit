@@ -156,7 +156,18 @@ a function there, `suite_<name>`, listing its gates):
   in the release build instead (`tools/release/build-release.sh`), as root
   in the build environment;
 - **timing** -- measured cadence, frame rate, the bounded PTY soak, the
-  baseline sampler, and, with `BLIT_GATE_LIVE`, the live-host gates.
+  baseline sampler, and, with `BLIT_GATE_LIVE`, the live-host gates;
+- **root** -- the ten gates of the suites above that run Blit as root, and no
+  others, for a run as root beside `all` as a user.
+
+`tools/run-gates-boxed.sh` is all of it in a sealed test box, from one command
+that starts as root (of a user namespace, if the box is one; no `sudo`, no
+network): it builds, runs `all` and `renderer-gles` as an account without
+rights and `root` as root, and has one exit status. Its last line names the
+gates it left out: `service_boundary_gate.rb` needs a running systemd, so a
+change to the unit needs that gate run on a real host. `/` and `/tmp` must be
+root's there, or `/tmp` is replaced: Blit keeps glyphs and keys only under
+directories that are root's.
 
 A TCC build is not a gate: the runner never builds, and stops if the binary
 is missing. A performance claim needs diagnostics, measured intervals,
