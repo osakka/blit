@@ -109,6 +109,7 @@ pass=0
 fail=0
 skip=0
 failed_gates=''
+rootless=''
 
 # ADR 0216: a gate runner that is measured, bounded and parallel.
 #
@@ -282,7 +283,14 @@ print_gate() {
     printf '%s %s %s\n' "$p_ms" "$cursuite" "$p_name" >>"$tmpdir/timing"
     case $p_verdict in
     PASS) pass=$((pass + 1)) ;;
-    SKIP) skip=$((skip + 1)) ;;
+    SKIP)
+        skip=$((skip + 1))
+        # A gate that needs root says so where it skips; named at the end.
+        case $p_detail in
+        *root_fixture=required* | *root_service=required* | *requires=local_systemd_sudo*)
+            rootless="$rootless $p_name" ;;
+        esac
+        ;;
     FAIL)
         fail=$((fail + 1))
         failed_gates="$failed_gates $p_name"
@@ -890,6 +898,11 @@ awk '{ if (!($2 in n)) order[++k] = $2; n[$2]++; t[$2] += $1 }
     "$tmpdir/timing"
 printf 'run-gates: wall %s, gate time %s, jobs=%s\n' "$(fmt_ms "$run_ms")" \
     "$(fmt_ms "$(awk '{ s += $1 } END { printf "%d", s }' "$tmpdir/timing")")" "$JOBS"
+
+# A pass without these is not a pass of everything: they hold logins, sessions'
+# secrets and the service's boundary.
+[ -z "$rootless" ] ||
+    printf 'run-gates: LEFT OUT for want of root, and not covered by this result:%s\n' "$rootless"
 
 printf '\n'
 if [ "$fail" -eq 0 ]; then

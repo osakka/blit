@@ -282,4 +282,19 @@ cancelled = [cancel_run(dir, 1, 'INT', true), cancel_run(dir, 2, 'INT', true),
              cancel_run(dir, 1, 'TERM', false)] +
             (1..3).map { |n| cancel_run(dir, 2, 'TERM', false, n) }.uniq
 
+# --- gates left out for want of root are named at the end ------------------
+
+%w[one two].each { |n| File.write(File.join(dir, "rootless-#{n}.sh"), "echo SOMETHING_SKIP root_#{n == 'one' ? 'fixture' : 'service'}=required; exit 77\n") }
+File.write(File.join(dir, 'other.sh'), "echo OTHER_SKIP requires=a_gpu; exit 77\n")
+rootless_suite = File.join(dir, 'rootless.sh')
+File.write(rootless_suite, "suite_fake() {\n" +
+  %w[rootless-one rootless-two other].map { |n| "    run_gate #{n}.sh sh #{dir}/#{n}.sh\n" }.join + "}\n")
+rootless_out, rootless_status, = runner(dir, rootless_suite, 2, %w[fake])
+check(rootless_status.success? && rootless_out.lines.last.start_with?('RUN_GATES_PASS pass=0 skip=3 fail=0'),
+      "skips are not failures, and the verdict stays last:\n#{rootless_out}")
+check(rootless_out.lines.grep(/LEFT OUT/) ==
+      ["run-gates: LEFT OUT for want of root, and not covered by this result: rootless-one.sh rootless-two.sh\n"],
+      "the gates left out for want of root are not named:\n#{rootless_out}")
+check(!serial_out.include?('LEFT OUT'), 'nothing was left out, and it says so')
+
 puts "RUN_GATES_GATE_PASS offsets=distinct timeout=reported_no_orphan jobs1=jobs4 timing_lane=alone tmpdir=run_own,removed cancel=#{cancelled.join(',')}"
