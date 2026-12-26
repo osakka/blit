@@ -47,6 +47,8 @@ xcb_cflags=$(tools/build-flags.sh --cflags xcb)
 xcb_libs=$(tools/build-flags.sh --libs xcb)
 # shellcheck disable=SC2086
 tcc -std=c99 -Wall $xcb_cflags tools/tests/x_standin_client.c $xcb_libs -o "$out/x_standin_client"
+# shellcheck disable=SC2086
+tcc -std=c99 -Wall $xcb_cflags tools/tests/x_game_client.c $xcb_libs -o "$out/x_game_client"
 # The Wayland stand-in (`--clip`), for copy and paste between X and Wayland
 # programs; without wayland-client those steps are skipped and said so.
 wl_standin=
@@ -63,7 +65,7 @@ gate_display_setup
 trap gate_display_cleanup EXIT
 echo "XWAYLAND_GATE_XWAYLAND $xwayland $major.$minor"
 BLIT_GATE_SERVER_ENV="$GATE_DISPLAY_ENV ${BLIT_GATE_SERVER_ENV:-}" python3 tools/tests/xwayland_gate.py \
-    "$out/blit-compositor" "$out/x_standin_client" "${BLIT_GATE_BINARY:-$ROOT/build/blit/blit-server}" "$wl_standin"
+    "$out/blit-compositor" "$out/x_standin_client" "${BLIT_GATE_BINARY:-$ROOT/build/blit/blit-server}" "$wl_standin" "$out/x_game_client"
 
 san="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
 if ${CC:-cc} $san -x c -o "$out/san-probe" - >/dev/null 2>&1 <<'PROBE'
@@ -81,7 +83,7 @@ then
     BLIT_GATE_SERVER_ENV="$GATE_DISPLAY_ENV ${BLIT_GATE_SERVER_ENV:-}" \
     ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1 \
         $norand python3 tools/tests/xwayland_gate.py "$out/blit-compositor-asan" "$out/x_standin_client" \
-            "${BLIT_GATE_BINARY:-$ROOT/build/blit/blit-server}" "$wl_standin"
+            "${BLIT_GATE_BINARY:-$ROOT/build/blit/blit-server}" "$wl_standin" "$out/x_game_client"
     echo "XWAYLAND_SANITIZERS_OK address,undefined"
 else
     echo "XWAYLAND_SANITIZERS_SKIP ${CC:-cc} has no -fsanitize=address,undefined"

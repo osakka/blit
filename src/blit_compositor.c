@@ -308,7 +308,8 @@ struct bc_xdg {
     int decor_dropped;                /* the decoration object went: the
                                          client draws from its next commit */
     int32_t size_w, size_h;
-    int size_fullscreen, size_maximized, size_activated;
+    int size_fullscreen, size_maximized, size_activated, size_minimized;
+    uint32_t fullscreen_ms;           /* when its full screen was last asked of the desktop */
     int size_told;                    /* a WINDOW size has come for it (an unchanged one is skipped) */
     unsigned size_tiled;              /* BC_TILED_* */
     struct bc_output *output;         /* the display it is on */
@@ -376,7 +377,7 @@ enum {
     BC_ATOM_NET_WM_STATE_FULLSCREEN, BC_ATOM_NET_WM_STATE_MAXIMIZED_VERT,
     BC_ATOM_NET_WM_STATE_MAXIMIZED_HORZ, BC_ATOM_NET_WM_MOVERESIZE, BC_ATOM_NET_WM_WINDOW_TYPE,
     BC_ATOM_WM_NORMAL_HINTS, BC_ATOM_MOTIF_WM_HINTS, BC_ATOM_WM_S0, BC_ATOM_NET_WM_CM_S0,
-    BC_ATOM_NET_WM_STATE_FOCUSED,
+    BC_ATOM_NET_WM_STATE_FOCUSED, BC_ATOM_NET_WM_STATE_HIDDEN,
     /* the selections (milestone D) */
     BC_ATOM_CLIPBOARD, BC_ATOM_TARGETS, BC_ATOM_TIMESTAMP, BC_ATOM_INCR, BC_ATOM_TEXT, BC_ATOM_TEXT_UTF8,
     BC_ATOM_SECRET, BC_ATOM_BLIT_SELECTION,
@@ -1058,6 +1059,25 @@ static int window_input_listen(struct bc_xdg *x);
 static void window_input_close(struct bc_xdg *x);
 static void window_inhibit_update(struct bc_xdg *x);
 
+/* The process a window belongs to, as the kernel says of its connection
+   (X-Resource's local pid, a Wayland client's credentials), never what the
+   program claims of itself; 0 when it is not known. */
+static unsigned x_window_pid(const struct bc_xwin *w);
+static unsigned window_pid(const struct bc_xdg *x)
+{
+    pid_t pid = 0;
+    if (x->xwin) return x_window_pid(x->xwin);
+    if (x->surface) wl_client_get_credentials(wl_resource_get_client(x->surface->resource), &pid, NULL, NULL);
+    return pid > 0 ? (unsigned)pid : 0;
+}
+
+/* What a desktop that answered games=1 may say here: `minimized` in WINDOW
+   size, which an older compositor refuses with the whole line. */
+static void send_states(BcWire *w)
+{
+    if (w->games) bc_wire_line(w, "WINDOW states minimized");
+}
+
 /* `WINDOW new` and every hint the toplevel has, then its input route: at
    its first appearance, and again on a new channel (the restart section). */
 static void announce_hints(struct bc_xdg *x, int parent)
@@ -1066,6 +1086,7 @@ static void announce_hints(struct bc_xdg *x, int parent)
     bc_wire_line(w, "WINDOW new %u %d", x->id, parent);
     if (x->title[0]) bc_wire_line(w, "WINDOW title %u %s", x->id, x->title);
     if (x->appid[0]) bc_wire_line(w, "WINDOW appid %u %s", x->id, x->appid);
+    if (w->games) bc_wire_line(w, "WINDOW pid %u %u", x->id, window_pid(x));
     if (x->min_w || x->min_h || x->max_w || x->max_h) send_limits(x);
     send_decor(x);
     if (x->gw > 0 && x->gh > 0) send_geometry(x);
@@ -1204,6 +1225,10 @@ static void send_toplevel_configure(struct bc_xdg *x)
             if ((x->size_tiled & (1u << k)) && (s = wl_array_add(&states, sizeof(*s))) != NULL)
                 *s = tiled[k];
     }
+    /* Minimized (xdg_toplevel v6): nobody sees it, so it need not draw. */
+    if (x->size_minimized && wl_resource_get_version(x->toplevel) >= XDG_TOPLEVEL_STATE_SUSPENDED_SINCE_VERSION &&
+        (s = wl_array_add(&states, sizeof(*s))) != NULL)
+        *s = XDG_TOPLEVEL_STATE_SUSPENDED;
     if (x->decoration)
         zxdg_toplevel_decoration_v1_send_configure(x->decoration, x->decor_mode);
     /* ADR 0242: the desktop's pixels as the smallest logical size that
@@ -6137,6 +6162,7 @@ static void toplevel_maximize(struct bc_xdg *x, int on)
 static void window_set_fullscreen(struct bc_xdg *x, int on)
 {
     x->fullscreen = on;
+    x->fullscreen_ms = now_ms();
     if (x->id) bc_wire_line(&x->server->wire, "WINDOW fullscreen %u %s", x->id, on ? "on" : "off");
 }
 
@@ -7443,6 +7469,7 @@ struct bc_constraint {
     uint32_t window;                  /* the id `WINDOW lock` asked for, 0 when not asked */
     int active;                       /* locked or confined sent */
     int defunct;                      /* a oneshot deactivated */
+    uint32_t asked_ms;                /* when `WINDOW lock` last asked */
 };
 
 /* The toplevel a surface belongs to, announced, or NULL. */
@@ -7452,6 +7479,27 @@ static struct bc_xdg *surface_toplevel(struct bc_surface *surface)
     return x && x->id ? x : NULL;
 }
 
+static void constraint_say(struct bc_constraint *c)
+{
+    c->asked_ms = now_ms();
+    bc_wire_line(&c->server->wire, "WINDOW lock %u %s", c->window,
+                 c->kind == BC_CONSTRAINT_LOCK ? "relative" : "confine");
+}
+
+/* The pointer is over window x, and its program still waits for a lock: said
+   again, once a second at most. Blit refuses a lock while the pointer is
+   elsewhere, the desktop cannot see it come back, and a program asks once
+   (Xwayland keeps one lock for as long as the cursor is hidden). */
+static void constraints_ask_again(struct bc_server *s, struct bc_xdg *x)
+{
+    struct bc_constraint *c;
+    uint32_t now = now_ms();
+    if (!s->wire.games || s->link != BC_LINK_UP) return;
+    wl_list_for_each(c, &s->constraints, link)
+        if (c->window == x->id && !c->active && !c->defunct && c->surface && now - c->asked_ms >= 1000u)
+            constraint_say(c);
+}
+
 static void constraint_ask(struct bc_constraint *c)
 {
     struct bc_xdg *x;
@@ -7459,8 +7507,7 @@ static void constraint_ask(struct bc_constraint *c)
     /* With the channel down it is asked when a desktop is back. */
     if (c->server->link != BC_LINK_UP) return;
     c->window = x->id;
-    bc_wire_line(&c->server->wire, "WINDOW lock %u %s", c->window,
-                 c->kind == BC_CONSTRAINT_LOCK ? "relative" : "confine");
+    constraint_say(c);
     logf_("window %u: the program asks for a pointer %s (%s)", c->window,
           c->kind == BC_CONSTRAINT_LOCK ? "lock" : "confinement",
           c->persistent ? "persistent" : "oneshot");
@@ -7919,6 +7966,7 @@ static void input_line(struct bc_server *s, struct bc_input_conn *conn, const ch
         if (s->dragout.n && s->dragout.window == x) return;   /* the desktop's drag of it */
         /* A locked pointer does not move: only relative motion. */
         if (window_locked(s, x)) return;
+        constraints_ask_again(s, x);
         /* ADR 0242: Blit's desktop pixels in the program's logical ones;
            every hit test below is logical. */
         if (n != BC_SCALE_ONE) {
@@ -8303,6 +8351,7 @@ static void input_sockets_clear(struct bc_server *s)
 #define BC_XS_MAX_VERT 2u
 #define BC_XS_MAX_HORZ 4u
 #define BC_XS_FOCUSED 8u
+#define BC_XS_HIDDEN 16u
 #define BC_XS_MAXIMIZED (BC_XS_MAX_VERT | BC_XS_MAX_HORZ)
 /* _NET_WM_STATE's actions and _NET_WM_MOVERESIZE's directions (EWMH). */
 #define BC_NET_STATE_REMOVE 0u
@@ -8319,7 +8368,7 @@ static const char *const bc_atom_names[BC_ATOMS] = {
     "_NET_SUPPORTED", "_NET_ACTIVE_WINDOW", "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_MOVERESIZE",
     "_NET_WM_WINDOW_TYPE", "WM_NORMAL_HINTS", "_MOTIF_WM_HINTS", "WM_S0", "_NET_WM_CM_S0",
-    "_NET_WM_STATE_FOCUSED",
+    "_NET_WM_STATE_FOCUSED", "_NET_WM_STATE_HIDDEN",
     "CLIPBOARD", "TARGETS", "TIMESTAMP", "INCR", "TEXT", "text/plain;charset=utf-8",
     "x-kde-passwordManagerHint", "_BLIT_SELECTION",
     "XdndAware", "XdndProxy", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop",
@@ -8679,6 +8728,11 @@ static void x_read_properties(struct bc_server *s, struct bc_xwin *w)
     }
 }
 
+static unsigned x_window_pid(const struct bc_xwin *w)
+{
+    return (unsigned)w->pid;
+}
+
 static void x_set_wm_state(struct bc_server *s, struct bc_xwin *w, uint32_t state)
 {
     uint32_t value[2];
@@ -9017,17 +9071,23 @@ static void x_follow(struct bc_xdg *x, int32_t from_x, int32_t from_y)
    and horizontal), focused (activated). Written when they change. */
 static void x_state_write(struct bc_server *s, struct bc_xwin *w, const struct bc_xdg *x)
 {
-    xcb_atom_t list[4];
+    xcb_atom_t list[5];
     uint32_t n = 0;
     unsigned bits = (x->size_fullscreen ? BC_XS_FULLSCREEN : 0) | (x->size_maximized ? BC_XS_MAXIMIZED : 0) |
-                    (x->size_activated ? BC_XS_FOCUSED : 0);
+                    (x->size_activated ? BC_XS_FOCUSED : 0) | (x->size_minimized ? BC_XS_HIDDEN : 0);
     if (w->state_set && bits == w->state) return;
+    /* ICCCM 4.1.3.1: a minimized window is Iconic. A program that does not
+       know it is hidden thinks it is on the screen, and its tray icon does
+       nothing. */
+    if ((bits ^ w->state) & BC_XS_HIDDEN)
+        x_set_wm_state(s, w, (bits & BC_XS_HIDDEN) ? BC_WM_STATE_ICONIC : BC_WM_STATE_NORMAL);
     w->state = bits;
     w->state_set = 1;
     if (bits & BC_XS_FULLSCREEN) list[n++] = s->x.atoms[BC_ATOM_NET_WM_STATE_FULLSCREEN];
     if (bits & BC_XS_MAX_VERT) list[n++] = s->x.atoms[BC_ATOM_NET_WM_STATE_MAXIMIZED_VERT];
     if (bits & BC_XS_MAX_HORZ) list[n++] = s->x.atoms[BC_ATOM_NET_WM_STATE_MAXIMIZED_HORZ];
     if (bits & BC_XS_FOCUSED) list[n++] = s->x.atoms[BC_ATOM_NET_WM_STATE_FOCUSED];
+    if (bits & BC_XS_HIDDEN) list[n++] = s->x.atoms[BC_ATOM_NET_WM_STATE_HIDDEN];
     xcb_change_property(s->x.conn, XCB_PROP_MODE_REPLACE, w->window, s->x.atoms[BC_ATOM_NET_WM_STATE],
                         XCB_ATOM_ATOM, 32, n, list);
 }
@@ -11198,7 +11258,11 @@ static void x_state_request(struct bc_server *s, xcb_client_message_event_t *ev)
     /* Only the states it names: the others stand as they are. */
     if (named & BC_XS_FULLSCREEN) {
         int on = (bits & BC_XS_FULLSCREEN) != 0;
-        if (on != (x->fullscreen != 0) || on != (x->size_fullscreen != 0)) window_set_fullscreen(x, on);
+        /* Not answered yet, or refused: said again, once a second at most,
+           for a program that asks in a loop. */
+        if (on != (x->fullscreen != 0) ||
+            (on != (x->size_fullscreen != 0) && now_ms() - x->fullscreen_ms >= 1000u))
+            window_set_fullscreen(x, on);
     }
     if (named & BC_XS_MAXIMIZED) toplevel_maximize(x, (bits & BC_XS_MAXIMIZED) == BC_XS_MAXIMIZED);
 }
@@ -11579,7 +11643,7 @@ static int x_wm_start(struct bc_server *s)
     const xcb_query_extension_reply_t *ext;
     xcb_generic_error_t *error;
     uint32_t mask;
-    xcb_atom_t supported[9];
+    xcb_atom_t supported[10];
     static const char name[] = "blit-compositor";
     int i;
     c = xcb_connect_to_fd(s->x.wm_fd, NULL);
@@ -11688,8 +11752,9 @@ static int x_wm_start(struct bc_server *s)
     supported[6] = s->x.atoms[BC_ATOM_NET_WM_NAME];
     supported[7] = s->x.atoms[BC_ATOM_NET_SUPPORTING_WM_CHECK];
     supported[8] = s->x.atoms[BC_ATOM_NET_WM_STATE_FOCUSED];
+    supported[9] = s->x.atoms[BC_ATOM_NET_WM_STATE_HIDDEN];
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, s->x.screen->root, s->x.atoms[BC_ATOM_NET_SUPPORTED],
-                        XCB_ATOM_ATOM, 32, 9, supported);
+                        XCB_ATOM_ATOM, 32, 10, supported);
     xcb_set_selection_owner(c, s->x.wm_window, s->x.atoms[BC_ATOM_WM_S0], XCB_CURRENT_TIME);
     xcb_set_selection_owner(c, s->x.wm_window, s->x.atoms[BC_ATOM_NET_WM_CM_S0], XCB_CURRENT_TIME);
     s->x.focus = XCB_WINDOW_NONE;
@@ -12304,14 +12369,15 @@ static void handle_line(struct bc_server *s, const char *line)
            was moved). The first line for a window is always applied. */
         if (x->size_told && x->size_w == l.width && x->size_h == l.height &&
             x->size_fullscreen == l.fullscreen && x->size_maximized == l.maximized &&
-            x->size_activated == l.activated && x->size_tiled == l.tiled)
+            x->size_activated == l.activated && x->size_tiled == l.tiled &&
+            x->size_minimized == l.minimized)
             return;
-        /* What the desktop has given or taken is what the program has, also
-           when it was not asked: a game whose full screen the desktop ended
-           asks again, and was not heard while it was still counted as
-           having it. */
-        if (x->size_fullscreen != l.fullscreen) x->fullscreen = l.fullscreen;
-        if (x->size_maximized != l.maximized) x->maximize = l.maximized;
+        /* What the desktop takes away the program has no more, also when it
+           did not ask: a game whose full screen the desktop ended asks
+           again, and was not heard while it was still counted as having
+           it. */
+        if (x->size_fullscreen && !l.fullscreen) x->fullscreen = 0;
+        if (x->size_maximized && !l.maximized) x->maximize = 0;
         x->size_told = 1;
         x->size_w = l.width;
         x->size_h = l.height;
@@ -12319,6 +12385,7 @@ static void handle_line(struct bc_server *s, const char *line)
         x->size_maximized = l.maximized;
         x->size_activated = l.activated;
         x->size_tiled = l.tiled;
+        x->size_minimized = l.minimized;
         /* Activated: a program's ask is answered, the next one is said
            (window_ask_activate). */
         if (l.activated) x->asked = 0;
@@ -12329,9 +12396,9 @@ static void handle_line(struct bc_server *s, const char *line)
            that key, so the input method has the first key too. */
         if (l.activated && x->surface && ime_has_text_input(s, x->surface))
             keyboard_focus(s, keyboard_target(s, x));
-        logf_("window %u: size %dx%d%s%s%s", l.id, l.width, l.height,
+        logf_("window %u: size %dx%d%s%s%s%s", l.id, l.width, l.height,
               l.fullscreen ? " fullscreen" : "", l.maximized ? " maximized" : "",
-              l.activated ? " activated" : "");
+              l.activated ? " activated" : "", l.minimized ? " minimized" : "");
         window_configure(x);
         return;
     case BC_LINE_OUTPUT:
@@ -12629,6 +12696,7 @@ static void reannounce(struct bc_server *s)
     struct bc_constraint *c;
     int windows = 0, frames = 0;
     bc_wire_line(w, "WINDOW display %s %s", s->socket_name, s->x.display);
+    send_states(w);
     wl_list_for_each(x, &s->windows, link) {
         x->replay = 0;
         x->view_said = 0;     /* a new desktop has every picture at its pixels */
@@ -13084,6 +13152,7 @@ int main(int argc, char **argv)
        said with the Wayland one. */
     x_init(&server, x11);
     bc_wire_line(&server.wire, "WINDOW display %s %s", server.socket_name, server.x.display);
+    send_states(&server.wire);
 
     wl_display_run(server.display);
 

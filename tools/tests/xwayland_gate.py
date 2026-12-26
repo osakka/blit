@@ -1718,6 +1718,135 @@ def x_or_only_part(desk, standin, env, log, work):
     return 'or_only=fullscreen_over_another,key,click,small_hidden'
 
 
+def x_games_part(compositor, game, env, work):
+    """What a game needs of the desktop (hibr #750), with a compositor of its
+    own for each kind of desktop. One that answers games=1 is told that it
+    may say `minimized` (WINDOW states), and each window's process as the
+    kernel has it (WINDOW pid); a minimized window is Iconic and
+    _NET_WM_STATE_HIDDEN, and neither once it is back. A game that warps a
+    hidden pointer asks for a lock once; while it is not given and the
+    pointer moves over the window it is asked again, once a second at most.
+    Given, sixty warps with the hand moving are one lock, and the motion the
+    game sees is from where it put the pointer. A full-screen request not
+    answered is not repeated at once. A desktop without games=1 gets none of
+    the new lines and one request. Returns its summary."""
+    asked = {}
+    for games in (True, False):
+        where = os.path.join(work, 'games-%d' % games)
+        os.makedirs(os.path.join(where, 'run'), 0o700)
+        name = 'blit-xwayland-gate-games-%d-%d' % (games, os.getpid())
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        listener.bind('\0' + name)
+        listener.listen(2)
+        cenv = dict(env, BLIT_FRAME_SOCKET='@' + name, XDG_RUNTIME_DIR=os.path.join(where, 'run'))
+        log = os.path.join(where, 'compositor.log')
+        comp = cg.start([compositor, '--x11', 'on', '--log', log], cenv, open(os.path.join(where, 'out'), 'w'))
+        player = route = None
+        try:
+            desk = cg.Desktop(listener, b'OK dmabuf=0 window=1 drag=1%s\n' % (b' games=1' if games else b''))
+            seen = []
+
+            def pump(seconds, until=None):
+                end = time.time() + seconds
+                while time.time() < end and not (until and until()):
+                    got = desk.next(0.05)
+                    if got is None:
+                        continue
+                    if got[0] == 'frame':
+                        os.close(got[2])
+                    elif got[0] == 'line':
+                        seen.append(got[1])
+
+            def wait(want, what, seconds=15):
+                pump(seconds, want)
+                check(want(), lambda: '%s (games=%d):\n%s\n%s' % (what, games, seen, settled(log)))
+
+            wait(lambda: any(l.startswith('WINDOW display') for l in seen), 'no WINDOW display')
+            display = [l for l in seen if l.startswith('WINDOW display')][0].split(':')[1]
+            wait(lambda: 'X: Xwayland ready on' in settled(log), 'Xwayland is not ready', 30)
+            out_path = os.path.join(where, 'game')
+            player = subprocess.Popen([game], env=dict(cenv, DISPLAY=':' + display), stdin=subprocess.PIPE,
+                                      stdout=open(out_path, 'w'), text=True)
+            said = lambda: open(out_path).read()
+
+            def tell(line):
+                before = said().count('GAME did ')
+                player.stdin.write(line + '\n')
+                player.stdin.flush()
+                wait(lambda: said().count('GAME did ') > before, 'the game did not do %r' % line)
+
+            wait(lambda: 'WINDOW decor 1 server' in seen, 'the game has no window')
+            check(('WINDOW states minimized' in seen) == games, lambda: 'WINDOW states: %s' % seen)
+            pids = [l for l in seen if l.startswith('WINDOW pid')]
+            check(pids == (['WINDOW pid 1 %d' % player.pid] if games else []),
+                  lambda: 'the game is pid %d: %s' % (player.pid, pids))
+            wait(lambda: 1 in desk.input_socks, 'no INPUT sock')
+            desk.send('WINDOW size 1 800 600 activated')
+            route = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            route.connect(desk.input_socks[1])
+            count = [0]
+
+            def hand(line):
+                count[0] += 1
+                route.sendall(('INPUT %s\nINPUT frame %d %d\n' % (line % BLIT_PICTURE, BLIT_PICTURE,
+                                                                count[0])).encode())
+
+            if games:
+                for size, state in (('800 600 minimized', 'state 3 _NET_WM_STATE_HIDDEN'),
+                                    ('800 600 activated', 'state 1 _NET_WM_STATE_FOCUSED')):
+                    line = 'window 1: size %s\n' % size.replace(' ', 'x', 1)
+                    before = settled(log).count(line)
+                    desk.send('WINDOW size 1 ' + size)
+                    wait(lambda: settled(log).count(line) > before, 'the compositor did not take ' + size)
+                    tell('state')
+                    check('GAME %s\n' % state in said(), lambda: 'not %r:\n%s' % (state, said()))
+            # The lock, not given at first.
+            locks = lambda: [l for l in seen if l.startswith('WINDOW lock')]
+            hand('ptr %d 100.00 100.00')
+            tell('hide')
+            tell('warp 400 300')
+            wait(lambda: locks(), 'no lock asked for')
+            began = time.time()
+            for n in range(32):
+                hand('ptr %%d %d.00 100.00' % (100 + n))
+                pump(0.08)
+            most = int(time.time() - began) + 2
+            asked[games] = len(locks())
+            check(set(locks()) == {'WINDOW lock 1 relative'} and
+                  (2 <= asked[games] <= most if games else asked[games] == 1),
+                  lambda: 'asked %d times in %.1f s: %s' % (asked[games], time.time() - began, locks()))
+            # Given: the pointer is where the game puts it, whatever the hand does.
+            desk.send('WINDOW lock 1 on')
+            wait(lambda: 'window 1: pointer locked' in settled(log), 'the lock was not taken')
+            for _ in range(60):
+                tell('warp 400 300')
+                hand('rel %d 3 0')
+            wait(lambda: 'GAME motion 403,300' in said(), 'no motion from where the game put the pointer:\n' + said()[-400:])
+            check(len(locks()) == asked[games], lambda: 'sixty warps asked again: %s' % locks())
+            # Full screen, asked three times and not answered.
+            for _ in range(3):
+                tell('full')
+            pump(0.3)
+            check(seen.count('WINDOW fullscreen 1 on') == 1, lambda: 'asked at once again:\n%s' % seen)
+            time.sleep(1.1)
+            tell('full')
+            wait(lambda: seen.count('WINDOW fullscreen 1 on') == 2, 'not asked again after a second')
+        finally:
+            if route:
+                route.close()
+            for p in (player, comp):
+                if p and p.poll() is None:
+                    p.terminate()
+                    try:
+                        p.wait(10)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait()
+            listener.close()
+    return ('states=minimized pid=kernel minimized=Iconic+hidden,back lock=asked-again-each-second(%d),given=1-for-60-warps '
+            'fullscreen=once-a-second without-games=1=silent' % asked[True])
+
+
 def x_layout_part(desk, lines_to, printed, log):
     """The desktop's display layout in X (docs/api.md, "Program windows"),
     after milestones C and D and focus ran without one, on window 1: X's
@@ -2114,8 +2243,14 @@ def main():
     compositor, standin = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     server = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
     wl_standin = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
+    game = os.path.abspath(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else None
     work = tempfile.mkdtemp(prefix='blit-xwayland-gate-')
     try:
+        if game:
+            env = gate_env.process_env(BLIT_FRAME_TOKEN=TOKEN)
+            for k in ('WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY'):
+                env.pop(k, None)
+            print('XWAYLAND_GATE_GAMES_OK %s' % x_games_part(compositor, game, env, work))
         result = x_part(compositor, standin, server, work, wl_standin)
         print('XWAYLAND_X_OK %s' % result)
         m = re.search(r'measure=min (\d+) us median (\d+) us', result)

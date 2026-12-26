@@ -3163,6 +3163,18 @@ It speaks the frame channel above as a producer, with these additions.
     requests; the desktop decides and answers with `WINDOW size`. xdg has
     no restore event: a minimized window stops being drawn, and its next
     `WINDOW size` comes when the desktop restores it.
+    To a desktop whose hello answer says `games=1`, `WINDOW states minimized`
+    follows `WINDOW display`: it may then add `minimized` to `WINDOW size`
+    while the window is hidden, and the program is told -- X's `WM_STATE`
+    Iconic and `_NET_WM_STATE_HIDDEN`, xdg's `suspended`. A program that
+    is not told takes itself to be on the screen, and its tray icon does
+    nothing. Without that line the word must not be sent: an older compositor
+    refuses the whole line.
+  - `WINDOW pid <id> <pid>`, after `appid`, to the same desktops: the process
+    the window belongs to, as the kernel says of its connection (X-Resource,
+    or the Wayland socket's credentials) and never what the program says of
+    itself; 0 when it is not known. With it the desktop can tell that a game
+    was started by the program in front.
   - `WINDOW parent <id> <parent|0>`: a transient parent set or cleared after
     `WINDOW new`.
   - `WINDOW busy <id> on|off` (0.3.106, ADR 0235): the window's program

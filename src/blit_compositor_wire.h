@@ -144,6 +144,7 @@ typedef struct {
     int window;             /* the peer answered window=1 */
     int drag;               /* the peer answered drag=1: it runs a program's drag out (CLIP dragout) */
     int inhibit;            /* the peer answered inhibit=1: it takes WINDOW inhibit (#171) */
+    int games;              /* the peer answered games=1: it takes WINDOW states and WINDOW pid */
     int dmabuf;             /* the peer answered dmabuf=1 with a formats= list */
     int refused;            /* an FRM3 was refused ENOTSUP: dmabuf copied or kept until the next try */
     uint32_t retry_ms;      /* the wait before that try: 250 ms, doubling to 4 s while refused */
@@ -259,6 +260,7 @@ static int bc_wire_parse_hello(BcWire *w, const char *answer)
     w->window = bc_answer_has(answer, "window=1");
     w->drag = bc_answer_has(answer, "drag=1");
     w->inhibit = bc_answer_has(answer, "inhibit=1");
+    w->games = bc_answer_has(answer, "games=1");
     w->dmabuf = bc_answer_has(answer, "dmabuf=1");
     if (w->dmabuf) w->format_count = bc_formats_parse(answer, w->formats, BC_FORMATS_MAX);
     if (w->format_count == 0) w->dmabuf = 0;
@@ -728,7 +730,7 @@ static uint64_t bc_wire_send_dmabuf(BcWire *w, uint32_t id, uint32_t width, uint
 /* One line from the desktop (or from Blit) on the channel. */
 enum {
     BC_LINE_UNKNOWN = 0,
-    BC_LINE_SIZE,           /* WINDOW size <id> <w> <h> [fullscreen] [maximized] [activated] [tiled-*] */
+    BC_LINE_SIZE,           /* WINDOW size <id> <w> <h> [fullscreen] [maximized] [activated] [tiled-*] [minimized] */
     BC_LINE_OUTPUT,         /* WINDOW output <id> <w> <h> <mHz> [<name>] */
     BC_LINE_LAYOUT,         /* WINDOW layout <name> <x> <y> <w> <h> <mHz> [<scale%>] */
     BC_LINE_LAYOUT_END,     /* WINDOW layout end */
@@ -765,7 +767,7 @@ typedef struct {
     int kind;
     uint32_t id;
     int32_t width, height;
-    int fullscreen, maximized, activated;
+    int fullscreen, maximized, activated, minimized;
     unsigned tiled;         /* BC_TILED_*: the edges the desktop put it against */
     int on;                 /* WINDOW lock */
     uint32_t refresh_mhz;   /* WINDOW output, WINDOW layout (0 unknown) */
@@ -1134,7 +1136,7 @@ static int bc_parse_line(const char *line, BcLine *out)
            whole line). An unknown word, or one twice, refuses the line. */
         while (*p == ' ') {
             static const char *const words[] = { "fullscreen", "maximized", "activated", "tiled-left",
-                                                 "tiled-right", "tiled-top", "tiled-bottom" };
+                                                 "tiled-right", "tiled-top", "tiled-bottom", "minimized" };
             size_t k, n = 0;
             int seen;
             ++p;
@@ -1144,11 +1146,12 @@ static int bc_parse_line(const char *line, BcLine *out)
             }
             if (k == sizeof(words) / sizeof(words[0])) return out->kind = BC_LINE_UNKNOWN;
             seen = k == 0 ? out->fullscreen : k == 1 ? out->maximized : k == 2 ? out->activated
-                 : (int)(out->tiled & (1u << (k - 3)));
+                 : k == 7 ? out->minimized : (int)(out->tiled & (1u << (k - 3)));
             if (seen) return out->kind = BC_LINE_UNKNOWN;
             if (k == 0) out->fullscreen = 1;
             else if (k == 1) out->maximized = 1;
             else if (k == 2) out->activated = 1;
+            else if (k == 7) out->minimized = 1;
             else out->tiled |= 1u << (k - 3);
             p += n;
         }
