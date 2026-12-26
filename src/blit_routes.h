@@ -2375,12 +2375,42 @@ static void route_graphics_json(BlitRuntime *runtime, char *body, size_t capacit
     graphics_json(body, capacity);
 }
 
+/* GET /v1/health: whether Blit runs and shows a picture, and on which
+   displays. Nothing here moves with a person at the machine: no counts of
+   frames or events, no power, brightness or revision, which /v1/displays has. */
+static void route_health_json(BlitRuntime *runtime, char *body, size_t capacity)
+{
+    size_t used = 0;
+    int i, presenting = 0;
+    for (i = 0; i < runtime->display_count; ++i)
+        presenting += blit_kms_output_presenting(runtime->kms, i) != 0;
+    json_appendf(body, capacity, &used, "{\"status\":\"%s\",\"uptime_ms\":%llu,\"displays\":[",
+                 runtime->display_count > 0 && presenting == runtime->display_count ? "ok" : "degraded",
+                 (unsigned long long)((monotonic_us() - runtime->started_us) / 1000ULL));
+    for (i = 0; i < runtime->display_count; ++i) {
+        const BlitDisplay *display = &runtime->displays[i];
+        char name[256];
+        json_escape(display->connector[0] ? display->connector : display->name, name, sizeof(name));
+        json_appendf(body, capacity, &used,
+                     "%s{\"name\":\"%s\",\"width\":%d,\"height\":%d,\"presenting\":%s}", i ? "," : "",
+                     name, display->physical_width, display->physical_height,
+                     blit_kms_output_presenting(runtime->kms, i) ? "true" : "false");
+    }
+    json_appendf(body, capacity, &used, "]}");
+}
+
 /* A route is a handler, or for a GET that only reports state the function
    that writes the document. {name} stands for one segment of the path. The
    first row that matches answers. Two kinds of row are not routes but a
    handler's own refusals: "*" is any other method, and {...} whatever is
    left of the path. */
-enum { ROUTE_QUERY = 1 };   /* takes a query string; elsewhere '?' is no match */
+enum {
+    ROUTE_QUERY = 1,    /* takes a query string; elsewhere '?' is no match */
+    /* ADR 0249: the look-only key opens this route; it opens no other. Only a
+       GET whose answer says nothing of what is on the screen, what is typed or
+       when, or what runs. */
+    ROUTE_LOOK = 2
+};
 typedef void (*BlitRouteHandler)(int fd, BlitRuntime *runtime, BlitHttpClient *client,
                                  const char *request, const char *method, const char *path,
                                  const char *payload, char *body, size_t capacity);
@@ -2395,7 +2425,8 @@ typedef struct {
 static const BlitRoute blit_routes[] = {
     /* Server */
     {"GET", "/v1/server", 0, NULL, (BlitRouteDocument)server_json},
-    {"GET", "/v1/version", 0, NULL, route_version_json},
+    {"GET", "/v1/version", ROUTE_LOOK, NULL, route_version_json},
+    {"GET", "/v1/health", ROUTE_LOOK, NULL, route_health_json},
     /* Control */
     {"POST", "/v1/control/restart", 0, route_restart, NULL},
     {"POST", "/v1/control/shutdown", 0, route_shutdown, NULL},
@@ -2518,6 +2549,57 @@ static int route_matches(const BlitRoute *route, const char *path)
         }
     }
     return *path == '\0' || (*path == '?' && (route->flags & ROUTE_QUERY));
+}
+
+/* At most BLIT_LOOK_LOG_LINES a second, the rest counted into the next one: a
+   holder of the key cannot push Blit's other messages out of the journal. */
+#define BLIT_LOOK_LOG_LINES 20
+static void look_log(const char *from, const char *what, const char *how)
+{
+    static uint64_t second;
+    static unsigned lines, hushed;
+    uint64_t now = monotonic_us() / 1000000ULL;
+    if (now != second) {
+        second = now;
+        lines = 0;
+        if (hushed) fprintf(stderr, "blit: look-only key: %u more calls in the seconds before\n", hushed);
+        hushed = 0;
+    }
+    if (++lines > BLIT_LOOK_LOG_LINES) ++hushed;
+    else fprintf(stderr, "blit: look-only key from %s: %s %s\n", from, what, how);
+}
+
+/* ADR 0249: a request with the look-only key. It is answered from the routes
+   marked ROUTE_LOOK and refused everywhere else, whatever is there; each is
+   logged, which the full key's are not. The line names the route
+   from the table, never the request's own text. */
+static void look_request(int fd, BlitRuntime *runtime, BlitHttpClient *client,
+                         const char *request, const char *method, const char *path,
+                         char *body, size_t capacity)
+{
+    struct sockaddr_in peer;
+    socklen_t length = sizeof(peer);
+    char from[INET_ADDRSTRLEN] = "unknown";
+    const BlitRoute *route;
+    if (getpeername(fd, (struct sockaddr *)&peer, &length) == 0 && peer.sin_family == AF_INET)
+        inet_ntop(AF_INET, &peer.sin_addr, from, sizeof(from));
+    for (route = blit_routes; route < blit_routes + sizeof(blit_routes) / sizeof(blit_routes[0]); ++route)
+        if (strcmp(route->method, method) == 0 && route_matches(route, path)) break;
+    if (route == blit_routes + sizeof(blit_routes) / sizeof(blit_routes[0]))
+        route = NULL;
+    if (route == NULL || !(route->flags & ROUTE_LOOK) || strcmp(method, "GET") != 0) {
+        look_log(from, route != NULL ? route->path : "a call that does not exist", "refused");
+        send_problem(fd, 403, "Forbidden", "look_only_key",
+                     "This key can only look: it opens the calls the API description marks x-look-only-key.");
+        return;
+    }
+    look_log(from, route->path, "answered");
+    if (route->handler != NULL) {
+        route->handler(fd, runtime, client, request, method, path, "", body, capacity);
+        return;
+    }
+    route->document(runtime, body, capacity);
+    send_http(fd, 200, "OK", "application/json", body);
 }
 
 #endif

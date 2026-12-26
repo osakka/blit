@@ -64,6 +64,7 @@ paths:
     get:
       tags: [diagnostics]
       operationId: getVersion
+      x-look-only-key: true
       summary: Get the running Blit and API versions
       responses:
         '200':
@@ -76,6 +77,41 @@ paths:
                 properties:
                   server_version: {type: string}
                   api_version: {type: string}
+                additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+  /v1/health:
+    get:
+      tags: [diagnostics]
+      operationId: getHealth
+      x-look-only-key: true
+      summary: Whether Blit runs and shows a picture
+      description: >-
+        Nothing here changes with a person at the machine: no counts of frames
+        or events, no power, brightness or revision. status is ok when there is a display and every one
+        is presenting, else degraded.
+      responses:
+        '200':
+          description: Health
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, uptime_ms, displays]
+                properties:
+                  status: {type: string, enum: [ok, degraded]}
+                  uptime_ms: {type: integer, minimum: 0}
+                  displays:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, width, height, presenting]
+                      properties:
+                        name: {type: string, description: 'The connector, such as DP-1.'}
+                        width: {type: integer, minimum: 0}
+                        height: {type: integer, minimum: 0}
+                        presenting: {type: boolean}
+                      additionalProperties: false
                 additionalProperties: false
         default:
           $ref: '#/components/responses/Problem'

@@ -125,6 +125,18 @@ Unset means no authentication, and then the server listens only on
 127.0.0.1 unless told otherwise (see the next two entries).
 The package generates one at install time.
 .TP
+.B BLIT_LOOK_TOKEN
+A second key that can only look: it opens
+.B "GET /v1/version"
+and
+.B "GET /v1/health"
+and nothing else, and its calls are logged.
+At least 32 characters, and no other key; otherwise it stays off and the log
+says why.
+Unset means there is none.
+Changing it takes
+.BR "systemctl restart blit" .
+.TP
 .B BLIT_BIND_ADDRESS
 IPv4 address to listen on.
 Default 0.0.0.0, or 127.0.0.1 when no token is set.

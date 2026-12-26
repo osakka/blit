@@ -186,6 +186,17 @@ or firewall policy. Use a restricted management network and a real token. The
 update credential is separate from the API bearer token and is accepted only
 by the package-update headers.
 
+A second key can be given to someone who should only see whether Blit runs
+([ADR 0249](adr/0249-a-key-that-can-only-look.md)): `BLIT_LOOK_TOKEN`, at least
+32 characters and no other key, sent the same way. It opens `GET /v1/version` and
+`GET /v1/health` and nothing else (403, `look_only_key`); the
+calls it opens are marked `x-look-only-key` in the API description, and
+`tools/openapi-look.rb` prints a description of only those. Calls with it are
+logged, at most 20 lines a second and the rest counted. Without the variable
+there is no such key. To change or withdraw it, change the variable and run
+`systemctl restart blit`: `POST /v1/control/restart` keeps the environment the
+server has. It is sent in the clear, as the full key is.
+
 The scheme name is matched in any case (`bearer` is `Bearer`), and the token
 is compared in constant time, as the update token is.
 

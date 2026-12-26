@@ -1734,6 +1734,9 @@ typedef struct {
     BlitOverlay overlays[BLIT_MAX_OVERLAYS];
     unsigned long long next_overlay_id;
     char auth_token[256];
+    /* ADR 0249: a second key, which opens only the routes marked ROUTE_LOOK;
+       empty, there is none. */
+    char look_token[256];
     char command_allowlist[1024];
     int output_count;
     uint32_t kms_retry_outputs;

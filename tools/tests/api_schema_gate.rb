@@ -51,7 +51,9 @@ documented = paths.flat_map do |path, item|
       next x unless x['$ref']
       schema.dig(*x['$ref'].split('/').drop(1)) or raise "#{method} #{path}: #{x['$ref']} is not defined"
     end
-    [method.upcase, path, parameters.any? { |x| x['in'] == 'query' } ? 'ROUTE_QUERY' : '0']
+    # ADR 0249: a call the look-only key opens is marked in both.
+    [method.upcase, path, parameters.any? { |x| x['in'] == 'query' } ? 'ROUTE_QUERY' :
+                          operation['x-look-only-key'] ? 'ROUTE_LOOK' : '0']
   end
 end
 raise "a route twice in blit_routes[]: #{served.map { |r| r[0, 2] }.tally.select { |_, n| n > 1 }.keys}" unless
@@ -68,7 +70,7 @@ font_active = schema.dig('components','schemas','FontProfiles','properties','act
 raise 'font size policy observation missing' unless
   %w[sizing size_px cell_pixels].all? { |key| font_active.fetch('required').include?(key) } &&
   font_active.dig('properties','sizing','enum') == %w[scale pixels]
-raise "unexpected path count #{paths.length}" unless paths.length == 63
+raise "unexpected path count #{paths.length}" unless paths.length == 64
 # ADR 0233: the Arabizi engine's dry run.
 raise 'arabizi convert contract missing' unless
   paths.dig('/v1/input/arabizi/convert','post','operationId') == 'convertArabizi' &&

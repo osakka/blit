@@ -325,6 +325,7 @@ static void update_status_json(const BlitRuntime *runtime, char *body,
 static int resize_session_surface(BlitSession *session, BlitSurface *surface,
                                   int width, int height);
 static int bearer_token_valid(const BlitRuntime *runtime, const char *request);
+static int bearer_token_is(const char *request, const char *token);
 static int update_authorized(const BlitRuntime *runtime, const char *request);
 static void cancel_update_upload(BlitRuntime *runtime, int fd,
                                  const char *request);
@@ -1131,6 +1132,10 @@ static void handle_request(int fd, BlitRuntime *runtime,
             return;
         }
         if (!bearer_token_valid(runtime, request)) {
+            if (bearer_token_is(request, runtime->look_token)) {
+                look_request(fd, runtime, client, request, method, path, body, sizeof(body));
+                return;
+            }
             send_problem_unauthenticated(fd, 401, "Unauthorized",
                                          "authentication_failed",
                                          "The bearer token is not valid.");
@@ -1982,6 +1987,23 @@ int main(int argc, char **argv)
                 const char *update_token_file = getenv("BLIT_UPDATE_TOKEN_FILE");
                 read_secret_file(update_token_file, runtime.update_token,
                                  sizeof(runtime.update_token));
+            }
+        }
+        /* ADR 0249. A look-only key that could be more, or guessed, is none:
+           Blit starts without it and says so, since the display must come up. */
+        {
+            const char *look_token = getenv("BLIT_LOOK_TOKEN");
+            const char *why = NULL;
+            if (look_token != NULL && look_token[0] != '\0') {
+                if (runtime.auth_token[0] == '\0') why = "there is no BLIT_AUTH_TOKEN";
+                else if (strlen(look_token) < 32) why = "it is shorter than 32 characters";
+                else if (strlen(look_token) >= sizeof(runtime.look_token)) why = "it is too long";
+                else if (blit_token_equal(look_token, runtime.auth_token) ||
+                         blit_token_equal(look_token, runtime.update_token)) why = "it is another key too";
+                if (why == NULL)
+                    snprintf(runtime.look_token, sizeof(runtime.look_token), "%s", look_token);
+                fprintf(stderr, "blit: look-only key %s%s\n", why == NULL ? "on" : "off: ",
+                        why == NULL ? "" : why);
             }
         }
     }

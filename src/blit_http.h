@@ -236,15 +236,21 @@ static int http_request_complete(const BlitHttpClient *client,
 
 /* The API's bearer token, when the server has one: the scheme's name is
    case-insensitive (RFC 9110), the token compared in constant time
-   (security review SR-11). The one check the API and the update route
-   share. */
-static int bearer_token_valid(const BlitRuntime *runtime, const char *request)
+   (security review SR-11). */
+static int bearer_token_is(const char *request, const char *token)
 {
     char authorization[320];
-    return request_header(request, "Authorization:", authorization,
-                          sizeof(authorization)) &&
+    return token[0] != '\0' &&
+        request_header(request, "Authorization:", authorization,
+                       sizeof(authorization)) &&
         strncasecmp(authorization, "Bearer ", 7) == 0 &&
-        blit_token_equal(authorization + 7, runtime->auth_token);
+        blit_token_equal(authorization + 7, token);
+}
+
+/* The full key: the one check the API and the update route share. */
+static int bearer_token_valid(const BlitRuntime *runtime, const char *request)
+{
+    return bearer_token_is(request, runtime->auth_token);
 }
 
 /* The update route takes the update token and, when the server has an API

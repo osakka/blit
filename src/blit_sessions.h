@@ -2189,6 +2189,7 @@ static int create_session(BlitRuntime *runtime, const char *json,
            only: the server keeps them for its own re-exec on a restart.
            The frame token stays: it is this session's own, accepted only
            from the session's uid. */
+        if (unsetenv("BLIT_LOOK_TOKEN") != 0) _exit(126);   /* no session's (ADR 0249) */
         if (run_as_user && run_uid != geteuid()) {
             if (unsetenv("BLIT_AUTH_TOKEN") != 0 ||
                 unsetenv("BLIT_UPDATE_TOKEN") != 0 ||
