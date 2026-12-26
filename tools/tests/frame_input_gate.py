@@ -652,6 +652,15 @@ class LineReceiver:
         self.read(0.3)
         self.events = []
 
+    def came_live(self):
+        """What a route is told when its window comes to the front: where the
+        pointer rests in it, when it is over it. Taken from what is next."""
+        while self.read(0.15):
+            pass
+        told = [e for e in self.events[:1] if e.startswith('ptr ')]
+        self.events = self.events[len(told):]
+        return told
+
     def stamp(self, event, last=True):
         """The frame stamp of the last (or first) `event` read."""
         found = [us for e, us in self.stamps if e == event]
@@ -761,9 +770,13 @@ def multi(server, a, work, b):
     def live(image):
         wait_for(lambda: state(server, a.id, image) == 'live',
                  lambda: 'route %d is not live: %s' % (image, server.input(a.id)))
+        for one in receivers:
+            if one.conn is not None and one.conn.fileno() >= 0 and not one.eof:
+                one.came_live()
 
     try:
         server.focus(a.id)
+        server.inject({'kind': 'pointer_motion', 'x': 60, 'y': 30})  # over image 20
         ch = Channel(a)
         for image, column in ((20, 1), (21, 21)):
             ch.frame(image, 1)
@@ -1070,6 +1083,8 @@ def sock():
         ch.frame(7, 1)
         wait_for(lambda: a.graphics(7), 'image 7 did not land')
         place(a, 7, 3, 5, 20, 5)
+        # The pointer on it: a press or a notch is a route's only there.
+        server.inject({'kind': 'pointer_motion', 'x': 100, 'y': 60})
         check(ch.ask('INPUT sock 7 %s\n' % os.path.join(work, 'missing')) == b'INPUT error 7 ENOENT\n',
               'a missing input socket was not ENOENT')
         check(ch.ask('INPUT sock 7 relative\n') == b'INPUT error 7 EINVAL\n', 'a relative path was not EINVAL')
@@ -1088,6 +1103,9 @@ def sock():
         receiver.read(0.3)
         check(len(receiver.notices) == 1 and receiver.notices[0].startswith('keymap 7 '),
               'the keymap notice when the route went live: %s' % receiver.notices)
+        # And where the pointer rests in it, though it has not moved.
+        told = receiver.came_live()
+        check(len(told) == 1 and told[0].startswith('ptr 7 '), 'not told where the pointer is: %s' % told)
         # The keymap itself, one source with GET /v1/input/keymap: its text
         # and its repeat headers.
         with urllib.request.urlopen(server.base + '/v1/input/keymap', timeout=10) as response:
@@ -1134,6 +1152,8 @@ def sock():
             # only once the route is live.
             wait_for(lambda: state(server, a.id, image) == 'live',
                      lambda: 'route %d is not live: %s' % (image, server.input(a.id)))
+            if image == 7:
+                receiver.came_live()
 
         # Press and release, in order; the kernel's repeats are not sent.
         key(30, 1, 2, 2, 0)
@@ -1153,12 +1173,14 @@ def sock():
         ch.line('INPUT on 7\n')
         live()
         server.focus(b.id)
+        server.inject({'kind': 'pointer_motion', 'x': 700, 'y': 500})   # the pointer's rule is its own (displays)
         key(31, 1, 0)
         server.inject({'kind': 'pointer_button', 'button': 0, 'pressed': True})
         server.inject({'kind': 'pointer_button', 'button': 0, 'pressed': False})
         server.inject({'kind': 'pointer_wheel', 'delta': 1})
         receiver.nothing('input while unfocused')
         server.focus(a.id)
+        server.inject({'kind': 'pointer_motion', 'x': 100, 'y': 60})
         live()
 
         # Everything held is released: INPUT off ...
@@ -1176,12 +1198,14 @@ def sock():
         key(33, 1)
         server.inject({'kind': 'pointer_button', 'button': 2, 'pressed': True})
         receiver.expect(['key 7 33 press', 'btn 7 273 press'], 'held before the focus change')
+        server.inject({'kind': 'pointer_motion', 'x': 700, 'y': 500})   # dragged off it
         server.focus(b.id)
         receiver.expect(['key 7 33 release', 'btn 7 273 release'], 'release-all on focus change')
         key(33, 0)
         server.inject({'kind': 'pointer_button', 'button': 2, 'pressed': False})
         receiver.nothing('the physical releases after the focus change')
         server.focus(a.id)
+        server.inject({'kind': 'pointer_motion', 'x': 100, 'y': 60})
         live()
         # ... and Blit giving up the console.
         key(34, 1)
@@ -1314,6 +1338,30 @@ def sock():
         receiver.nothing('the pointer outside the picture')
         miss = route(server.input(a.id), 7)['pointer']['miss']
         check(miss == 'outside-picture', 'the diagnostic for a pointer outside the picture: %r' % miss)
+        # A press or a notch beside the picture is no press in it. They were
+        # sent, and landed where the pointer had last been in the picture.
+        for event in ({'kind': 'pointer_button', 'button': 0, 'pressed': True},
+                      {'kind': 'pointer_button', 'button': 0, 'pressed': False},
+                      {'kind': 'pointer_wheel', 'delta': 1}):
+            server.inject(event)
+        receiver.nothing('a press and a notch beside the picture')
+        # The picture comes under the pointer, which rests: the press says
+        # first where that is in it, once.
+        place(a, 7, 1, 1, 40, 20)
+        at = wait_for(lambda: (lambda p: p if p['width'] == 320 else None)(placement()), 'the picture did not grow')
+        for down in (True, False):
+            server.inject({'kind': 'pointer_button', 'button': 0, 'pressed': down})
+        got = wait_for(lambda: (receiver.read(0.2), receiver.events if len(receiver.events) >= 3 else None)[1],
+                       lambda: 'a press on a picture that came under the pointer: %s' % receiver.events)
+        receiver.events = []
+        x, y = (float(v) for v in got[0].split()[2:]) if got[0].startswith('ptr 7 ') else (-1, -1)
+        px, py = server.pointer()
+        check(got[1:] == ['btn 7 272 press', 'btn 7 272 release'] and
+              abs(x - (px - origin[0] - at['x']) * FRAME_W / at['width']) < 0.06 and
+              abs(y - (py - origin[1] - at['y']) * FRAME_H / at['height']) < 0.06,
+              'a press on a picture that came under a resting pointer at %s: %s' % ((px, py), got))
+        place(a, 7, 1, 1, 8, 2)
+        at = wait_for(lambda: (lambda p: p if p['width'] == 64 else None)(placement()), 'the picture did not shrink back')
 
         # Pointer lock: relative motion, the raw sum, and no absolute; the
         # pointer hidden and still (hold relative, the default).

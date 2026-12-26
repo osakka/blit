@@ -3614,6 +3614,14 @@ It speaks the frame channel above as a producer, with these additions.
   INPUT busy <id> <ms|off>             when a program counts as busy
   INPUT ime <id> cycle|back|teach <code>   the input method's key, pressed
   ```
+  A press or a notch is the program's only while the pointer is on the
+  route's picture or a member's (from 0.3.154; before, one beside it was sent
+  and landed where the pointer had last been in it), and `INPUT ptr` comes
+  first when the pointer is not where it was last said to be: a window can
+  come or move under a pointer that rests. A route turned on is told at once
+  where the pointer is, when that is on it. Under a relative hold every press
+  is the holder's. A release goes to the route its press went to, wherever
+  the pointer is by then.
   `INPUT method` (from 0.3.101, ADR 0233) follows each keymap, with no
   `frame`. It is the input method the current keyboard is: `arabizi` for
   Arabic (Arabizi), `-` for an xkb keyboard. The compositor runs that

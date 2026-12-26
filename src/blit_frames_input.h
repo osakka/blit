@@ -128,6 +128,7 @@ struct BlitFrameInput {
     int last_surface[2];
     int last_draw[4];
     double last_sent[2];
+    int told;               /* last_sent is where its compositor has the pointer */
     unsigned int last_over;     /* the picture the pointer was over: the route's or a member's */
     unsigned long long keymap_told; /* the keymap revision this route was sent */
     unsigned long long busy_told;   /* the busy settings' revision it was sent (ADR 0235) */
@@ -917,6 +918,8 @@ static void frame_input_key(BlitRuntime *runtime, BlitInputDevice *keyboard,
     }
 }
 
+static int frame_input_pointer_aim(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in);
+
 static void frame_input_button(BlitRuntime *runtime, int button, int pressed)
 {
     int i, k;
@@ -935,6 +938,8 @@ static void frame_input_button(BlitRuntime *runtime, int button, int pressed)
             /* A press to the route under the pointer; a release to the
                route the button was pressed through. */
             int here = in != NULL && frame_input_pointer_sync(runtime, client, in, under);
+            if (here && pressed)
+                here = frame_input_pointer_aim(runtime, client, in);
             if (in == NULL || (pressed && !here) || (!pressed && !(in->buttons & (1u << button))))
                 continue;
             /* A chord the desktop keeps (INPUT keep, Hibr #540) is the
@@ -966,7 +971,8 @@ static void frame_input_scroll(BlitRuntime *runtime, int horizontal, int directi
             continue;
         for (k = 0; k < client->input_capacity; ++k) {
             BlitFrameInput *in = client->inputs[k];
-            if (in == NULL || !frame_input_pointer_sync(runtime, client, in, under) || direction == 0)
+            if (in == NULL || direction == 0 || !frame_input_pointer_sync(runtime, client, in, under) ||
+                !frame_input_pointer_aim(runtime, client, in))
                 continue;
             frame_input_line(find_session_id(runtime, client->session_id), in,
                              "INPUT wheel %u %d %d\n", in->image_id,
@@ -982,8 +988,9 @@ static void frame_input_scroll(BlitRuntime *runtime, int horizontal, int directi
    draw rectangle the compositors use. The route's members are hit-tested
    with it, the topmost draw winning: a point on a member's picture is the
    member's offset plus the point within it, in the top-level's pixels
-   (negative where a popup reaches past the top-level's left or top). */
-static void frame_input_pointer_route(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
+   (negative where a popup reaches past the top-level's left or top). Said
+   when it is not what was said last. Whether the pointer is on it. */
+static int frame_input_pointer_route(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
 {
     BlitSession *session, *under;
     BlitGraphicsImage *image, *images[1 + BLIT_FRAME_INPUT_MEMBERS];
@@ -992,13 +999,13 @@ static void frame_input_pointer_route(BlitRuntime *runtime, BlitFrameClient *cli
     int column, row, px = 0, py = 0, count, k, m, n;
     session = find_session_id(runtime, client->session_id);
     if (session == NULL || !runtime->pointer_valid)
-        return;
+        return 0;
     under = mouse_target_px(runtime, runtime->pointer_output, runtime->pointer_x,
                             runtime->pointer_y, &column, &row, &px, &py);
     image = graphics_image_find(session, in->image_id);
     if (under != session || image == NULL) {
         in->last_miss = under != session ? "other-session" : "no-image";
-        return;
+        return 0;
     }
     /* Surface pixels, zero-based; the topmost draw under them wins. */
     --px;
@@ -1053,12 +1060,29 @@ static void frame_input_pointer_route(BlitRuntime *runtime, BlitFrameClient *cli
         in->last_over = d->image_id;
         in->last_draw[0] = d->x; in->last_draw[1] = d->y;
         in->last_draw[2] = d->width; in->last_draw[3] = d->height;
+        in->last_miss = "";
+        if (in->told && in->last_sent[0] == tx && in->last_sent[1] == ty)
+            return 1;
         in->last_sent[0] = tx;
         in->last_sent[1] = ty;
-        in->last_miss = "";
+        in->told = 1;
         frame_input_line(session, in, "INPUT ptr %u %.2f %.2f\n", in->image_id, tx, ty);
-        break;
+        return 1;
     }
+    return 0;
+}
+
+/* Before a press or a notch: whether it is this route's, with its compositor
+   told where the pointer is now. A window can come, move or change its size
+   under a pointer that rests, and only motion told of it, so a click went
+   to what had been there. And a press beside the picture is no press in it:
+   it was sent all the same, at the last place the pointer had in it. Under
+   a relative lock the pointer has no place and every press is the holder's. */
+static int frame_input_pointer_aim(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
+{
+    if (pointer_lock_session(runtime) != NULL && !frame_input_confined(runtime, NULL))
+        return 1;
+    return frame_input_pointer_route(runtime, client, in);
 }
 
 /* The absolute pointer, to the route in the session under it. */
@@ -1158,8 +1182,10 @@ static void frame_input_relative(BlitRuntime *runtime, int dx, int dy)
             continue;
         for (k = 0; k < client->input_capacity; ++k) {
             BlitFrameInput *in = client->inputs[k];
-            if (in != NULL && frame_input_sync(runtime, client, in))
-                frame_input_line(holder, in, "INPUT rel %u %d %d\n", in->image_id, dx, dy);
+            if (in == NULL || !frame_input_sync(runtime, client, in))
+                continue;
+            in->told = 0;   /* its program moves its own pointer meanwhile */
+            frame_input_line(holder, in, "INPUT rel %u %d %d\n", in->image_id, dx, dy);
         }
     }
 }
@@ -1398,7 +1424,12 @@ static void frame_input_turn_on(BlitRuntime *runtime, BlitFrameClient *client, B
             }
     }
     route->on = 1;
+    route->told = 0;
     frame_input_sync(runtime, client, route);
+    /* Its window has come to the front: where the pointer is in it, now. */
+    if (frame_input_pointer_sync(runtime, client, route, frame_input_under_pointer(runtime)) &&
+        (pointer_lock_session(runtime) == NULL || frame_input_confined(runtime, NULL)))
+        frame_input_pointer_route(runtime, client, route);
 }
 
 /* An image id as the wire writes it: decimal, 1 to 2^32-1, no leading zero;
