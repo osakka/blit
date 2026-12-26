@@ -42,10 +42,12 @@ xz-utils
 ca-certificates
 # What the gates ask of a system and a bare Debian lacks, found by running
 # them in a container with nothing else: ss (gate_port.sh), pgrep
-# (run_gates_gate) and groff (documentation_gate).
+# (run_gates_gate), groff (documentation_gate) and Pillow
+# (hibr_font_manifest_gate, font_fit_gate).
 iproute2
 procps
 groff-base
+python3-pil
 # update_restart_gate (ADR 0232) talks to the server with curl
 curl
 # update_pair_gate (ADR 0232): what blit's install needs at runtime
