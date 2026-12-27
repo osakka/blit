@@ -9,6 +9,26 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-27: 0.3.159 a new install answers its own machine alone
+
+- **The network (SR-9, Gitea #191, the owner's yes of 2026-12-27):** a new
+  install's `blit.env` binds 127.0.0.1; an update never changes the address it
+  finds. `package_artifact_gate` runs the package's postinst for a new
+  install, an upgrade from 0.0.0.0 and a file that names no address; with the
+  old default put back it fails and says so.
+- **DEL** is no character: it was kept as a mark on the cell before it.
+  `terminal_conformance` has it and fails with 0.3.158's parser.
+- **Documentation** gone through and held against the source by a second
+  reader: twelve errors, fixed. The API guide's minimal session was run.
+- **Gates** at 8536188f, one full run in a sealed box (two processors of its
+  own, 2 GB): all 234/12, renderer-gles 74, root 9, packaging 3.
+- **Release environment (Debian 13):** compositor_gate, xwayland_gate,
+  packaging 3, update_pair_gate 16 cases, rollback_recovery_gate 13.
+- **Published:** the public repository's signature, index and both packages'
+  checksums verified.
+- **What is not proved:** a real first install on a machine of its own; the
+  postinst ran with its paths moved and root's commands stood in for.
+
 ## 2026-12-27: 0.3.148 to 0.3.158, written up together
 
 These eleven releases had no entry of their own when they shipped; this one
