@@ -245,7 +245,7 @@
       "family": "Blit Icons",
       "file": "BlitIcons-Regular.ttf",
       "source": "Blit original artwork, built by tools/fonts/build-blit-icons.py from icons/catalogue.json",
-      "sha256": "8becce28008ee2002637fa3862af0001dd229ff535663c75f5bba01dd58ec624",
+      "sha256": "3cdd2e2889451e4f78d21a473df28c7034d4fe1fdcdd551d4cf1db8bcebeee12",
       "license_file": "icons/LICENSE.txt"
     },
     "nerd": {
@@ -441,7 +441,7 @@
       "icons/volume.svg": "fc3c51ad38f6d9baa01595ca4d0a72f34658d837cfcafc6fb7a912c2817a8b87",
       "icons/volume-muted.svg": "e275dca2d8dcf784571cb1e93febd7383c61ab36045b0941aa23a0a2022a9211",
       "icons/hui.svg": "241ae2f5838673529391ca91d5f010b9db9e8307bcc8fc4860bf2edccaaaf1cb",
-      "icons/hui-mark.svg": "9d6cc1d8044fe1ed7609e34728ec6d2c832e8844aad2df4aa6e13f1f15dcbd72",
+      "icons/hui-mark.svg": "f2df63bc6c3d86ba5c815102cf0b9a3d715f4e788605dd2c7073639151a39532",
       "icons/wiretap.svg": "5e1805716fc740dd5db21f1a86d42a4dcfdf1581499787c3112cda79ae7844ca",
       "icons/wiretap-off.svg": "ca9d0007d10cca9a8791f3ee53600e802ed7590eb69b2c315a23d5425d317a47",
       "icons/wiretap-1.svg": "3742d04ff7d1e38c2bcf58810f0ee4dfe852a7e237944bfc7a2b336b8e043eef",
