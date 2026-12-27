@@ -159,7 +159,9 @@ gate_timeout() {
     output_occupancy_gate.rb|restart_after_update_gate.rb|hibr_identity_refresh_gate.rb) echo 600 ;;
     # CPU-bound, not waiting: 170 to 235 s alone and past 300 s when several
     # gates share the machine, so the default is too tight for it.
-    emoji_presentation_gate.rb) echo 600 ;;
+    # bold_shape the same: 110 to 130 s here, 351 s with four loops beside it on
+    # its two processors; it was red in Worca's box on a full host, most likely so.
+    emoji_presentation_gate.rb|bold_shape|bold_shape_pixel) echo 1200 ;;
     *) echo 300 ;;
     esac
 }
