@@ -48,11 +48,13 @@ ready.touch()
 server.serve_forever()
 PY
 server_pid=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# Only a wait: a loaded machine takes seconds to start an interpreter.
+for _ in $(seq 300); do
     [ -f "$ready" ] && break
+    kill -0 "$server_pid" 2>/dev/null || break
     sleep 0.1
 done
-[ -f "$ready" ]
+[ -f "$ready" ] || { echo "DIAGNOSTIC_AUTH_FAIL its stand-in server on port $port did not start" >&2; exit 1; }
 
 # The file is the one input under test: a token inherited from a Blit session
 # would make the client refuse two, so it goes.
@@ -61,6 +63,7 @@ BLIT_AUTH_TOKEN_FILE=$token_file
 diag_init_auth
 diag_curl --fail --silent --show-error \
     "http://127.0.0.1:$port/health" >"$out"
-grep -Fx 'authenticated' "$out"
+grep -Fx 'authenticated' "$out" ||
+    { echo "DIAGNOSTIC_AUTH_FAIL the token of the file was not sent: $(head -c 200 "$out")" >&2; exit 1; }
 
 echo 'DIAGNOSTIC_AUTH_PASS bearer_file=propagated'
