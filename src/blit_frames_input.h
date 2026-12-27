@@ -15,6 +15,9 @@
        INPUT hold <image id> relative|confine\n
            INPUT ok <image id> / INPUT error <image id> EINVAL
            what the route does while its session holds the pointer
+       INPUT warp <image id> <x> <y>\n
+           the pointer put there, in the pixels of `INPUT ptr`: where a
+           program left its own when it gave its lock back
        INPUT member <popup id> <top-level id> <x> <y>\n
            INPUT ok <popup id> / INPUT error <popup id> <code>
            a popup's picture joins its top-level's route, at that offset
@@ -96,6 +99,7 @@ typedef struct BlitFrameInput BlitFrameInput;
 /* A popup's picture in its top-level's route (INPUT member). More popups
    than this open at once over one window are refused EBUSY. */
 #define BLIT_FRAME_INPUT_MEMBERS 16
+#define BLIT_FRAME_WARP_WAIT_US 500000ULL
 
 /* A picture's view (INPUT view): its frame's rectangle v[0..3] shown at
    v[4] x v[5] surface pixels; on 0, the frame at its own pixels. */
@@ -136,6 +140,9 @@ struct BlitFrameInput {
     BlitFrameMember members[BLIT_FRAME_INPUT_MEMBERS];
     int member_count;
     BlitFrameView view;     /* the route's own picture's (INPUT view) */
+    uint64_t warp_until_us; /* INPUT warp came while the lock was still held: until when it waits */
+    double warp[2];
+    unsigned long warp_lock;    /* the session's lock it came under or after: dropped at a new one */
 };
 
 static int frame_input_key_held(const BlitFrameInput *in, unsigned int code)
@@ -748,6 +755,7 @@ static void frame_input_free(BlitFrameClient *client, int slot)
 
 static void frame_input_disconnected(BlitRuntime *runtime, BlitFrameClient *client, int slot,
                                      const char *why);
+static void frame_input_warp_try(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in);
 
 /* Every route brought in line, and a route whose image has gone ended: its
    keys released by the sync, then it is freed. The channel is not told;
@@ -777,6 +785,8 @@ static void frame_input_reconcile(BlitRuntime *runtime)
             }
             frame_input_sync(runtime, client, in);
             frame_input_pointer_sync(runtime, client, in, under);
+            if (in->warp_until_us != 0)
+                frame_input_warp_try(runtime, client, in);
             if (session != NULL) {
                 /* A member ends with its picture. */
                 int m = 0;
@@ -1100,17 +1110,66 @@ static void frame_input_pointer(BlitRuntime *runtime)
     }
 }
 
+/* Where a route's own picture is on the pointer's display: `box`, its topmost
+   draw (the one the mapping above tries first) in the pointer's coordinates,
+   cut to the session's surface and its display, so a pointer inside it always
+   maps. `draw` is that draw, and `origin` the surface's corner on the
+   display, when asked for. 0 when it is not drawn there. */
+static int frame_input_drawn(BlitRuntime *runtime, BlitSession *session, BlitFrameInput *in,
+                             BlitRect *box, BlitGraphicsDraw *draw, int origin[2])
+{
+    static BlitGraphicsDrawList list;
+    BlitGraphicsImage *image = graphics_image_find(session, in->image_id);
+    const BlitGraphicsDraw *d;
+    const BlitRect *bounds;
+    BlitRect surface;
+    int count, x0, y0, x1, y1;
+    int display_index = display_index_for_output(runtime, runtime->pointer_output);
+    if (image == NULL || display_index < 0 ||
+        !session_surface_px(runtime, session, runtime->pointer_output, &surface))
+        return 0;
+    count = blit_graphics_collect(&image, 1, &list);
+    if (count < 1)
+        return 0;
+    d = &list.draws[count - 1];
+    bounds = &runtime->displays[display_index].bounds;
+    /* The draw, in the surface's pixels, cut to the surface; then on the
+       display, cut to it. */
+    x0 = d->x > 0 ? d->x : 0;
+    y0 = d->y > 0 ? d->y : 0;
+    x1 = d->x + d->width < surface.w ? d->x + d->width : surface.w;
+    y1 = d->y + d->height < surface.h ? d->y + d->height : surface.h;
+    x0 += bounds->x + surface.x;
+    x1 += bounds->x + surface.x;
+    y0 += bounds->y + surface.y;
+    y1 += bounds->y + surface.y;
+    if (x0 < bounds->x) x0 = bounds->x;
+    if (y0 < bounds->y) y0 = bounds->y;
+    if (x1 > bounds->x + bounds->w) x1 = bounds->x + bounds->w;
+    if (y1 > bounds->y + bounds->h) y1 = bounds->y + bounds->h;
+    if (x1 <= x0 || y1 <= y0)
+        return 0;
+    box->x = x0;
+    box->y = y0;
+    box->w = x1 - x0;
+    box->h = y1 - y0;
+    if (draw != NULL)
+        *draw = *d;
+    if (origin != NULL) {
+        origin[0] = bounds->x + surface.x;
+        origin[1] = bounds->y + surface.y;
+    }
+    return 1;
+}
+
 /* ADR 0225, hold modes: whether the pointer lock is confined, and to which
    rectangle. It is while the holder's live route is in hold `confine`, its
    picture is drawn and the pointer is on the output that shows it. `box`,
-   when asked for, is the picture's topmost draw (the one the mapping above
-   tries first) in the pointer's coordinates, cut to the session's surface
-   and its display, so a pointer kept inside it always maps. Otherwise the
+   when asked for, is the picture there (frame_input_drawn). Otherwise the
    lock is relative, as ADR 0198 has it: hidden, still, raw motion sent. The
    pointer's visibility and its motion both ask this, and nothing else. */
 static int frame_input_confined(BlitRuntime *runtime, BlitRect *box)
 {
-    static BlitGraphicsDrawList list;
     BlitSession *holder;
     int i, k;
     if (!frame_input_routes || !runtime->pointer_valid ||
@@ -1122,50 +1181,66 @@ static int frame_input_confined(BlitRuntime *runtime, BlitRect *box)
             continue;
         for (k = 0; k < client->input_capacity; ++k) {
             BlitFrameInput *in = client->inputs[k];
-            BlitGraphicsImage *image;
-            const BlitGraphicsDraw *d;
-            const BlitRect *bounds;
-            BlitRect surface;
-            int count, display_index, x0, y0, x1, y1;
+            BlitRect drawn;
             if (in == NULL || !frame_input_live(runtime, client, in))
                 continue;
             /* The live route is the only one: its hold decides. */
-            image = graphics_image_find(holder, in->image_id);
-            display_index = display_index_for_output(runtime, runtime->pointer_output);
-            if (!in->confine || image == NULL || display_index < 0 ||
-                !session_surface_px(runtime, holder, runtime->pointer_output, &surface))
+            if (!in->confine || !frame_input_drawn(runtime, holder, in, &drawn, NULL, NULL))
                 return 0;
-            count = blit_graphics_collect(&image, 1, &list);
-            if (count < 1)
-                return 0;
-            d = &list.draws[count - 1];
-            bounds = &runtime->displays[display_index].bounds;
-            /* The draw, in the surface's pixels, cut to the surface; then on
-               the display, cut to it. */
-            x0 = d->x > 0 ? d->x : 0;
-            y0 = d->y > 0 ? d->y : 0;
-            x1 = d->x + d->width < surface.w ? d->x + d->width : surface.w;
-            y1 = d->y + d->height < surface.h ? d->y + d->height : surface.h;
-            x0 += bounds->x + surface.x;
-            x1 += bounds->x + surface.x;
-            y0 += bounds->y + surface.y;
-            y1 += bounds->y + surface.y;
-            if (x0 < bounds->x) x0 = bounds->x;
-            if (y0 < bounds->y) y0 = bounds->y;
-            if (x1 > bounds->x + bounds->w) x1 = bounds->x + bounds->w;
-            if (y1 > bounds->y + bounds->h) y1 = bounds->y + bounds->h;
-            if (x1 <= x0 || y1 <= y0)
-                return 0;
-            if (box != NULL) {
-                box->x = x0;
-                box->y = y0;
-                box->w = x1 - x0;
-                box->h = y1 - y0;
-            }
+            if (box != NULL)
+                *box = drawn;
             return 1;
         }
     }
     return 0;
+}
+
+/* `INPUT warp <image id> <x> <y>`: the pointer put where the program left
+   its own, once its lock is given back. The place is in the pixels of
+   `INPUT ptr`; the mapping above, backwards. 0, and nothing moved, unless
+   the route is live and the place is on its picture as drawn, in view. */
+static int frame_input_warp(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
+{
+    BlitSession *session = find_session_id(runtime, client->session_id);
+    BlitGraphicsDraw d;
+    BlitRect box;
+    double tx = in->warp[0], ty = in->warp[1], x, y;
+    int origin[2], column, row, px, py;
+    if (session == NULL || !frame_input_live(runtime, client, in) ||
+        !frame_input_drawn(runtime, session, in, &box, &d, origin) || d.src_w <= 0 || d.src_h <= 0)
+        return 0;
+    if (in->view.on) {
+        tx = in->view.v[0] + tx * in->view.v[2] / in->view.v[4];
+        ty = in->view.v[1] + ty * in->view.v[3] / in->view.v[5];
+    }
+    x = origin[0] + d.x + (tx - d.src_x) * d.width / d.src_w + 0.5;
+    y = origin[1] + d.y + (ty - d.src_y) * d.height / d.src_h + 0.5;
+    if (!(x >= box.x && y >= box.y && x < box.x + box.w && y < box.y + box.h))
+        return 0;
+    x = (int)x;   /* the pixel, whole, as a mouse's position maps */
+    y = (int)y;
+    if (mouse_target_px(runtime, runtime->pointer_output, (float)x, (float)y,
+                        &column, &row, &px, &py) != session)
+        return 0;
+    runtime->evdev_mouse_x = (float)x;
+    runtime->evdev_mouse_y = (float)y;
+    update_pointer_position(runtime, "program-warp");
+    return 1;
+}
+
+/* The lock's release comes through the terminal and the warp through this
+   channel, so either may be first: a warp under the desktop's own lock waits
+   for its end, half a second at most, and not into a new one. One that cannot be done is not answered:
+   `INPUT error` says a route is refused or gone, and this one is neither. */
+static void frame_input_warp_try(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
+{
+    const BlitSession *session = find_session_id(runtime, client->session_id);
+    int same = session != NULL && session->terminal_pointer_lock_takes == in->warp_lock;
+    if (same && pointer_lock_session(runtime) != NULL && monotonic_us() < in->warp_until_us)
+        return;
+    in->warp_until_us = 0;
+    if (!same || pointer_lock_session(runtime) != NULL || !frame_input_warp(runtime, client, in))
+        frame_input_error(find_session_id(runtime, client->session_id), "warp-not-placed");
 }
 
 /* Under pointer lock: the raw sum the locked program is sent, as relative
@@ -1568,10 +1643,12 @@ static void frame_input_request(BlitRuntime *runtime, BlitFrameClient *client,
     const char *id_text = NULL, *path_text = NULL;
     size_t path_length = 0;
     unsigned int id;
-    int kind = 0;  /* 's' sock, 'n' on, 'f' off, 'h' hold, 'm' member */
+    int kind = 0;  /* 's' sock, 'n' on, 'f' off, 'h' hold, 'm' member, 'w' warp */
     int confine = -1;  /* INPUT hold's mode: 0 relative, 1 confine */
     unsigned int toplevel = 0;  /* INPUT member's */
     int member_x = 0, member_y = 0, member_ok = 0;
+    double warp[2] = { 0, 0 };  /* INPUT warp's place */
+    int warp_ok = 0;
     ssize_t i;
 
     if (length >= 10 && memcmp(message, "INPUT keep", 10) == 0 &&
@@ -1609,6 +1686,19 @@ static void frame_input_request(BlitRuntime *runtime, BlitFrameClient *client,
         if (mode != NULL) {
             *mode++ = '\0';
             confine = strcmp(mode, "confine") == 0 ? 1 : strcmp(mode, "relative") == 0 ? 0 : -1;
+        }
+    } else if (strncmp(line, "INPUT warp ", 11) == 0) {
+        char *end = NULL, *x_text = strchr(line + 11, ' ');
+        kind = 'w';
+        id_text = line + 11;
+        if (x_text != NULL)
+            *x_text++ = '\0';
+        if (x_text != NULL && x_text[0] >= '0' && x_text[0] <= '9') {
+            warp[0] = strtod(x_text, &end);
+            if (*end == ' ' && end[1] >= '0' && end[1] <= '9') {
+                warp[1] = strtod(end + 1, &end);
+                warp_ok = *end == '\0';
+            }
         }
     } else if (strncmp(line, "INPUT view ", 11) == 0) {
         frame_input_view(runtime, client, line + 11);
@@ -1657,6 +1747,22 @@ static void frame_input_request(BlitRuntime *runtime, BlitFrameClient *client,
             return;
         }
         frame_input_member(runtime, client, id, toplevel, member_x, member_y);
+        return;
+    }
+    if (kind == 'w') {
+        int slot = frame_input_slot(client, id);
+        if (slot < 0 || !warp_ok) {
+            frame_input_refuse(runtime, client, id, "EINVAL");
+            return;
+        }
+        client->inputs[slot]->warp[0] = warp[0];
+        client->inputs[slot]->warp[1] = warp[1];
+        {
+            const BlitSession *session = find_session_id(runtime, client->session_id);
+            client->inputs[slot]->warp_lock = session != NULL ? session->terminal_pointer_lock_takes : 0;
+        }
+        client->inputs[slot]->warp_until_us = monotonic_us() + BLIT_FRAME_WARP_WAIT_US;
+        frame_input_warp_try(runtime, client, client->inputs[slot]);
         return;
     }
     if (kind == 'n' || kind == 'f' || kind == 'h') {

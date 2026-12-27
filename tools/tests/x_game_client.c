@@ -2,6 +2,8 @@
    lines on standard input, saying what X tells it on standard output.
      hide | show            the cursor, through XFixes
      warp X Y               the pointer, as XWarpPointer does
+     blank | arrow          the cursor its window has: an empty one, or an
+                            arrow (how SDL hides and shows it)
      full | unfull          _NET_WM_STATE_FULLSCREEN, asked of the window manager
      state                  its WM_STATE and _NET_WM_STATE
      pid                    its process
@@ -65,6 +67,31 @@ static void say_state(void)
     free(reply);
 }
 
+static void set_cursor(int shown)
+{
+    xcb_cursor_t cursor = xcb_generate_id(conn);
+    uint32_t value = cursor;
+    if (shown) {
+        xcb_font_t font = xcb_generate_id(conn);
+        xcb_open_font(conn, font, 6, "cursor");
+        xcb_create_glyph_cursor(conn, cursor, font, font, 68, 69, 0, 0, 0, 65535, 65535, 65535);   /* left_ptr */
+        xcb_close_font(conn, font);
+    } else {
+        xcb_pixmap_t empty = xcb_generate_id(conn);
+        xcb_gcontext_t gc = xcb_generate_id(conn);
+        xcb_rectangle_t all = { 0, 0, 1, 1 };
+        uint32_t zero = 0;
+        xcb_create_pixmap(conn, 1, empty, window, 1, 1);
+        xcb_create_gc(conn, gc, empty, XCB_GC_FOREGROUND, &zero);
+        xcb_poly_fill_rectangle(conn, empty, gc, 1, &all);
+        xcb_create_cursor(conn, cursor, empty, empty, 0, 0, 0, 0, 0, 0, 0, 0);
+        xcb_free_gc(conn, gc);
+        xcb_free_pixmap(conn, empty);
+    }
+    xcb_change_window_attributes(conn, window, XCB_CW_CURSOR, &value);
+    xcb_free_cursor(conn, cursor);
+}
+
 static void command(const char *line)
 {
     xcb_query_pointer_reply_t *at;
@@ -73,6 +100,8 @@ static void command(const char *line)
         xcb_warp_pointer(conn, XCB_NONE, window, 0, 0, 0, 0, (int16_t)x, (int16_t)y);
     else if (strcmp(line, "hide") == 0) xcb_xfixes_hide_cursor(conn, window);
     else if (strcmp(line, "show") == 0) xcb_xfixes_show_cursor(conn, window);
+    else if (strcmp(line, "blank") == 0) set_cursor(0);
+    else if (strcmp(line, "arrow") == 0) set_cursor(1);
     else if (strcmp(line, "full") == 0) ask_fullscreen(1);
     else if (strcmp(line, "unfull") == 0) ask_fullscreen(0);
     else if (strcmp(line, "state") == 0) say_state();

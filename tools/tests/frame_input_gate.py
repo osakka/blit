@@ -753,7 +753,47 @@ def confined(server, a, ch, receiver, placement, point, origin):
     receiver.expect([ptr_line(50, 30)], 'ordinary motion after the confined lock')
     check(server.pointer() == at_point(50, 30), 'the pointer after the lock is at %s' % (server.pointer(),))
     check(ch.ask('INPUT hold 7 relative\n') == b'INPUT ok 7\n', 'INPUT hold relative was refused')
-    return 'confine=shown,clamped@0,0+%d,%d,absolute_only,raw_to_holder,buttons,undrawn=relative,released=absolute' % (
+
+    # INPUT warp: the pointer to a place in the picture, in its own pixels,
+    # and the program told it is there. Off the picture, or no place at all,
+    # nothing moves; the route lives on either way.
+    def warp(sx, sy):
+        ch.line('INPUT warp 7 %.2f %.2f\n' % (sx * FRAME_W / at['width'], sy * FRAME_H / at['height']))
+    warp(20, 15)
+    receiver.expect([ptr_line(20, 15)], 'a warp')
+    check(server.pointer() == at_point(20, 15), 'a warp put the pointer at %s' % (server.pointer(),))
+    warp(at['width'] + 5, 15)
+    wait_for(lambda: server.input(a.id)['last_error'] == 'warp-not-placed', 'a warp off the picture is not noted')
+    for line in ('INPUT warp 7 1\n', 'INPUT warp 7 1 x\n', 'INPUT warp 7 -1 2\n', 'INPUT warp 7 1 2 3\n'):
+        check(ch.ask(line) == b'INPUT error 7 EINVAL\n', '%r was taken' % line)
+    receiver.nothing('warps that name no place on the picture')
+    check(server.pointer() == at_point(20, 15), 'a refused warp moved the pointer')
+    # Under the lock it waits for its end, whichever comes first; a lock that
+    # stays outlives it, and the pointer does not jump later.
+    for held in (0.1, 0.8):
+        a.write('\033[?7701h')
+        wait_for(lambda: server.locked(a.id), 'no lock for the warp under it')
+        warp(40, 30) if held < 0.5 else warp(60, 35)
+        time.sleep(held)
+        check(server.pointer() == at_point(*((20, 15) if held < 0.5 else (40, 30))), 'a warp moved a locked pointer')
+        a.write('\033[?7701l')
+        wait_for(lambda: not server.locked(a.id), 'the lock was not given back')
+        if held < 0.5:
+            receiver.expect([ptr_line(40, 30)], 'a warp that came before the lock ended')
+        time.sleep(0.3)
+        check(server.pointer() == at_point(40, 30), 'after a lock of %.1f s the pointer is at %s' % (held, server.pointer()))
+    a.write('\033[?7701h')
+    wait_for(lambda: server.locked(a.id), 'no lock for the warp a new lock drops')
+    warp(60, 35)
+    a.write('\033[?7701l\033[?7701h')
+    time.sleep(0.1)
+    a.write('\033[?7701l')
+    wait_for(lambda: not server.locked(a.id), 'the second lock was not given back')
+    time.sleep(0.3)
+    check(server.pointer() == at_point(40, 30), 'a warp outlived the start of a new lock: %s' % (server.pointer(),))
+    check(state(server, a.id, 7) == 'live', 'the route did not outlive its warps')
+    receiver.drain()
+    return 'warp=placed,waits-for-its-lock,dropped-at-a-new-one,off-picture-ignored confine=shown,clamped@0,0+%d,%d,absolute_only,raw_to_holder,buttons,undrawn=relative,released=absolute' % (
         at['width'] - 1, at['height'] - 1)
 
 

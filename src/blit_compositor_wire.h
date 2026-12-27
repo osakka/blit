@@ -19,7 +19,7 @@
            WINDOW maximize <id> on|off    WINDOW minimize <id>
            WINDOW parent <id> <parent|0>
            WINDOW hide <id>
-           WINDOW lock <id> relative|confine|off
+           WINDOW lock <id> relative|confine|off [<x> <y>]
            WINDOW gone <id>
        desktop to compositor
            WINDOW size <id> <w> <h> [fullscreen] [maximized] [activated]

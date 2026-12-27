@@ -2826,6 +2826,17 @@ trailing newline is optional.
     behaves as `relative`, so a hold never strands the pointer. When the
     lock ends (`?7701l`, focus, the console, the image or the route gone),
     the pointer stays where it was, inside the picture.
+- `INPUT warp <image-id> <x> <y>` (from 0.3.156) puts Blit's pointer at that
+  place of the picture, in the pixels of `INPUT ptr`, zero or more, decimals
+  allowed: where a program left its own pointer when it gave its lock back,
+  which stood still on the screen meanwhile. The desktop sends it after
+  `?7701l`. The two come by different ways, so a warp that comes first waits
+  for the lock's end, half a second at most, and is dropped when a new lock
+  begins; the last one counts. Done only while the route is live and the
+  place is on its picture as drawn, in view, on the pointer's display. Not
+  answered either way, since `INPUT error` says that a route is refused or
+  gone: one not done is `frames.input`'s `last_error` `warp-not-placed`. A
+  line that names no place is `INPUT error <image-id> EINVAL`.
 - While live, Blit sends evdev key codes as they happen, press and release
   (the compositor makes its own repeats); buttons and scroll; the pointer
   as an absolute position, in the pixels of the image's latest frame (its
@@ -2842,7 +2853,7 @@ trailing newline is optional.
   there. Each session reports `frames.input`: `events` (keys, buttons,
   scroll notches and motions sent, all routes of the session), `dropped`
   (lines a route's socket could not take), `last_error` (an INPUT code,
-  `sock-disconnected`, `sock-full` or `superseded`), and `routes`, one per route: its
+  `sock-disconnected`, `sock-full`, `superseded` or `warp-not-placed`), and `routes`, one per route: its
   `image`, `state` (`off`, `on` while on but not live, or `live`: the
   keys'), `hold` (`relative` or `confine`), and `pointer`, the last absolute pointer for diagnosing its
   mapping: `here` (whether the pointer is the route's now: on, in the
@@ -3747,7 +3758,11 @@ It speaks the frame channel above as a producer, with these additions.
     `relative`), confined it (`confine_pointer`: `confine`), or let it go
     (`off`, its constraint destroyed or its window gone). A lock's region
     and a confinement's region are not carried: Blit confines to the
-    picture's drawn rectangle.
+    picture's drawn rectangle. To a desktop that said `games=1` (from
+    0.3.156), a lock the program held and let go is `WINDOW lock <id> off
+    <x> <y>` when the program said where its pointer is (its cursor
+    position hint; Xwayland gives an X game's own warps as one): the place
+    in the pixels of `INPUT ptr`, for the desktop's `INPUT warp`.
   - desktop to compositor, `WINDOW lock <id> on|off`: the desktop engaged
     its hold for the window (`?7701`, after `INPUT hold <id> relative` or
     `confine`), or the hold ended -- on its Release Pointer chord, a focus

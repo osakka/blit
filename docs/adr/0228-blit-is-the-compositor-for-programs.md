@@ -576,8 +576,12 @@ Blit-side work that closes phase 1, apart from the owner's live check.
   destroying a constraint still asked for, or its window going, is `WINDOW
   lock <id> off`, before `WINDOW gone`. While a lock is active the
   compositor sends no absolute motion; relative motion is milestone B's
-  `INPUT rel`. Regions and the cursor hint are not carried (Blit confines
-  to the picture's drawn rectangle).
+  `INPUT rel`. Regions are not carried (Blit confines to the picture's
+  drawn rectangle); the cursor hint is, from 0.3.156: `WINDOW lock <id> off
+  <x> <y>` and `INPUT warp` (docs/api.md), after a game that showed its
+  cursor again had its pointer at one place and the screen's at another.
+  Xwayland 24.1 lets its lock go when the window's cursor is a visible one
+  again, not when XFixes shows a hidden one.
 - **Popups take input: `INPUT member` in Blit.** A popup's picture joins
   its top-level's route at its offset; the pointer over its drawn
   rectangle is hit-tested with the top-level's (the topmost draw wins) and

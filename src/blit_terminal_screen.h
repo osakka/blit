@@ -867,6 +867,8 @@ static void terminal_set_pointer_lock(BlitSession *session, int enabled)
         return;
     }
     if (session->focused && !session->child_exited && session->pty_fd >= 0) {
+        if (!session->terminal_pointer_lock)
+            ++session->terminal_pointer_lock_takes;
         session->terminal_pointer_lock = 1;
         return;
     }

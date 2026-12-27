@@ -7454,7 +7454,7 @@ static void bind_relative_manager(struct wl_client *client, void *data, uint32_t
    again, and its request is spent: destroying it says nothing); a
    persistent one waits for the next `on`. The program destroying a
    constraint still asked for, or its window going, is `WINDOW lock <id>
-   off`. Regions and the cursor hint are not carried: Blit confines to the
+   off`, with the lock's cursor hint. Regions are not carried: Blit confines to the
    picture's drawn rectangle and keeps a locked pointer still. While a lock
    is active the window is sent no absolute motion (Blit's relative hold
    sends only `INPUT rel`, which reaches zwp_relative_pointer_v1). */
@@ -7472,6 +7472,8 @@ struct bc_constraint {
     int active;                       /* locked or confined sent */
     int defunct;                      /* a oneshot deactivated */
     uint32_t asked_ms;                /* when `WINDOW lock` last asked */
+    int hinted;                       /* set_cursor_position_hint given: where, on the surface */
+    double hint_x, hint_y;
 };
 
 /* The toplevel a surface belongs to, announced, or NULL. */
@@ -7520,11 +7522,25 @@ static void constraint_ask_surface(struct bc_surface *surface)
     if (surface->constraint) constraint_ask(surface->constraint);
 }
 
-/* The request withdrawn: `WINDOW lock <id> off`, once. */
+/* The request withdrawn: `WINDOW lock <id> off`, once -- with the place the
+   program left its pointer at, in the pixels of `INPUT ptr`, when it held
+   the lock and said one (its hint; an X game's own warps). A desktop that
+   did not say games=1 is told `off` alone. */
 static void constraint_withdraw(struct bc_constraint *c)
 {
+    struct bc_xdg *x;
     if (c->window == 0) return;
-    bc_wire_line(&c->server->wire, "WINDOW lock %u off", c->window);
+    x = c->surface ? surface_window(c->surface) : NULL;
+    if (c->server->wire.games && c->kind == BC_CONSTRAINT_LOCK && c->active && c->hinted &&
+        c->hint_x >= 0 && c->hint_y >= 0 && x) {
+        uint32_t n = pic_scale_n(x);
+        double ox, oy;
+        surface_origin(c->surface, &ox, &oy);
+        bc_wire_line(&c->server->wire, "WINDOW lock %u off %.2f %.2f", c->window,
+                     (c->hint_x + ox) * n / BC_SCALE_ONE, (c->hint_y + oy) * n / BC_SCALE_ONE);
+    } else {
+        bc_wire_line(&c->server->wire, "WINDOW lock %u off", c->window);
+    }
     logf_("window %u: the program let the pointer go", c->window);
     c->window = 0;
     c->active = 0;
@@ -7817,7 +7833,11 @@ static void constraint_set_region(struct wl_client *client, struct wl_resource *
 static void locked_set_hint(struct wl_client *client, struct wl_resource *resource, wl_fixed_t x,
                             wl_fixed_t y)
 {
-    (void)client; (void)resource; (void)x; (void)y;
+    struct bc_constraint *c = wl_resource_get_user_data(resource);
+    (void)client;
+    c->hinted = 1;
+    c->hint_x = wl_fixed_to_double(x);
+    c->hint_y = wl_fixed_to_double(y);
 }
 
 static const struct zwp_locked_pointer_v1_interface locked_pointer_impl = {

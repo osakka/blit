@@ -1823,6 +1823,24 @@ def x_games_part(compositor, game, env, work):
                 hand('rel %d 3 0')
             wait(lambda: 'GAME motion 403,300' in said(), 'no motion from where the game put the pointer:\n' + said()[-400:])
             check(len(locks()) == asked[games], lambda: 'sixty warps asked again: %s' % locks())
+            # The cursor shown again, as SDL and Wine do it (a cursor of the
+            # window's, not XFixes, which leaves Xwayland's lock): the game
+            # lets the pointer go, and the desktop is told where it left it,
+            # which is not where the screen's pointer stood still meanwhile.
+            tell('show')
+            tell('blank')
+            tell('warp 250 120')
+            tell('arrow')
+            left = 'WINDOW lock 1 off' + (' 250.00 120.00' if games else '')
+            wait(lambda: left in seen, lambda: 'the lock let go was not told as %r: %s' % (left, locks()))
+            desk.send('WINDOW lock 1 off')
+            tell('blank')
+            tell('warp 400 300')
+            wait(lambda: locks()[-1] == 'WINDOW lock 1 relative', lambda: 'no new lock: %s' % locks())
+            before = settled(log).count('window 1: pointer locked')
+            desk.send('WINDOW lock 1 on')
+            wait(lambda: settled(log).count('window 1: pointer locked') > before, 'the new lock was not taken')
+            tell('hide')    # everywhere from here on: Xwayland keeps its lock over the other window
             # Away and back (the owner's dead mouse): the pointer is used on
             # another window over the game's, and the lock is given back
             # before the pointer is said to be in the game's. The motion is
@@ -1878,7 +1896,7 @@ def x_games_part(compositor, game, env, work):
                         p.kill()
                         p.wait()
             listener.close()
-    return ('states=minimized pid=kernel minimized=Iconic+hidden,back lock=asked-again-each-second(%d),given=1-for-60-warps '
+    return ('states=minimized pid=kernel minimized=Iconic+hidden,back left=told(250,120) back-in-game=motion lock=asked-again-each-second(%d),given=1-for-60-warps '
             'fullscreen=once-a-second without-games=1=silent' % asked[True])
 
 

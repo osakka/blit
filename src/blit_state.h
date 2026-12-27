@@ -1302,6 +1302,7 @@ typedef struct {
        ended: which session a program asked on, and that it was refused, is
        otherwise invisible from outside. */
     unsigned long terminal_pointer_lock_refusals;
+    unsigned long terminal_pointer_lock_takes;  /* locks begun: a warp is for the end of its own */
     /* OSC 22 (#138): the pointer shapes the program asked for, innermost
        last. Names are stored as sent; the art they resolve to is decided
        when the pointer is drawn over this session. */
