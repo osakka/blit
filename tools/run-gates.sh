@@ -681,7 +681,7 @@ suite_hibr() {
     run_gate native_join_pty_gate.rb ruby tools/tests/native_join_pty_gate.rb
     run_gate hibr_singleton_gate.rb ruby tools/tests/hibr_singleton_gate.rb
     run_gate hibr_join_viewport_gate.rb ruby tools/tests/hibr_join_viewport_gate.rb
-    run_gate hibr_join_frame_barrier_gate.rb ruby tools/tests/hibr_join_frame_barrier_gate.rb
+    run_serial_gate hibr_join_frame_barrier_gate.rb ruby tools/tests/hibr_join_frame_barrier_gate.rb
     run_gate hibr_frame_barrier_scope_gate.rb ruby tools/tests/hibr_frame_barrier_scope_gate.rb
     run_gate font_resize_views_gate.rb ruby tools/tests/font_resize_views_gate.rb
     run_gate frame_descriptor_gate.sh sh "$ROOT"/tools/tests/frame_descriptor_gate.sh

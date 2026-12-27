@@ -86,7 +86,7 @@ part() {
     # here. A failure nobody can read sends good work back.
     sed -n 's/^    output: //p' "$scratch/log/$name" | while read -r said; do
         printf '\n-- %s\n' "${said##*/}"
-        tail -c 6000 "$said" 2>/dev/null || true
+        tail -c 60000 "$said" 2>/dev/null || true
     done
 }
 

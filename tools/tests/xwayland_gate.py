@@ -1154,10 +1154,12 @@ def x_focus_part(desk, lines_to, printed, log, standin, xenv, work):
             check(log().count('the focus left every window') == left,
                   lambda: 'the desktop\'s own activation was taken for a lost focus:\n' + log())
         finally:
+            # And back to window 1: the thief, done fighting, lets it go. Its
+            # route's end takes the keyboard from it already, so what it says
+            # is watched from before that.
+            m = c.mark()
+            tmark = len(tp())
             route.close()
-        # And back to window 1: the thief, done fighting, lets it go.
-        m = c.mark()
-        tmark = len(tp())
         desk.send('WINDOW size %d 320 200' % tid)
         desk.send('WINDOW size 1 400 300 activated')
         c.saw('focus-in', m)
