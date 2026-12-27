@@ -145,7 +145,8 @@ a function there, `suite_<name>`, listing its gates):
   GLES (Mesa's software GL);
 - **hibr** -- singleton ownership and fail-closed resume, joins and
   auxiliary displays, the console adapter, and programs in windows: the
-  compositor and Xwayland gates, the frame channel (descriptors, dmabuf,
+  compositor and Xwayland gates, a game played through the installed Hibr's
+  desktop with both (`hibr_games_gate`, from Hibr 0.99.634), the frame channel (descriptors, dmabuf,
   input routes, the keymap) and picture memory;
 - **lifecycle** -- restart, shutdown and its key, supervised updates and
   restart after an update, the login manager and identity, the service

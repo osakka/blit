@@ -2830,12 +2830,14 @@ trailing newline is optional.
   place of the picture, in the pixels of `INPUT ptr`, zero or more, decimals
   allowed: where a program left its own pointer when it gave its lock back,
   which stood still on the screen meanwhile. The desktop sends it after
-  `?7701l`. The two come by different ways, so a warp that comes first waits
-  for the lock's end, half a second at most, and is dropped when a new lock
-  begins; the last one counts. Done only while the route is live and the
+  `?7701l`. The two come by different ways, so a warp waits for the lock's
+  end, and for the picture when the window is being drawn anew: half a second
+  at most, the last one counting. It is done while the route is live and the
   place is on its picture as drawn, in view, on the pointer's display. Not
   answered either way, since `INPUT error` says that a route is refused or
-  gone: one not done is `frames.input`'s `last_error` `warp-not-placed`. A
+  gone: one not done is `frames.input`'s `last_error`, `warp-lock-kept`,
+  `warp-not-placed`, `warp-new-lock` (another lock began meanwhile) or
+  `warp-hand-moved` (the pointer has been moved since). A
   line that names no place is `INPUT error <image-id> EINVAL`.
 - While live, Blit sends evdev key codes as they happen, press and release
   (the compositor makes its own repeats); buttons and scroll; the pointer
@@ -2853,7 +2855,7 @@ trailing newline is optional.
   there. Each session reports `frames.input`: `events` (keys, buttons,
   scroll notches and motions sent, all routes of the session), `dropped`
   (lines a route's socket could not take), `last_error` (an INPUT code,
-  `sock-disconnected`, `sock-full`, `superseded` or `warp-not-placed`), and `routes`, one per route: its
+  `sock-disconnected`, `sock-full`, `superseded` or one of `INPUT warp`'s), and `routes`, one per route: its
   `image`, `state` (`off`, `on` while on but not live, or `live`: the
   keys'), `hold` (`relative` or `confine`), and `pointer`, the last absolute pointer for diagnosing its
   mapping: `here` (whether the pointer is the route's now: on, in the

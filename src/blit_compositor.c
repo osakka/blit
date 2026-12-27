@@ -7529,6 +7529,7 @@ static void constraint_ask_surface(struct bc_surface *surface)
 static void constraint_withdraw(struct bc_constraint *c)
 {
     struct bc_xdg *x;
+    char place[64] = "";
     if (c->window == 0) return;
     x = c->surface ? surface_window(c->surface) : NULL;
     if (c->server->wire.games && c->kind == BC_CONSTRAINT_LOCK && c->active && c->hinted &&
@@ -7536,12 +7537,11 @@ static void constraint_withdraw(struct bc_constraint *c)
         uint32_t n = pic_scale_n(x);
         double ox, oy;
         surface_origin(c->surface, &ox, &oy);
-        bc_wire_line(&c->server->wire, "WINDOW lock %u off %.2f %.2f", c->window,
-                     (c->hint_x + ox) * n / BC_SCALE_ONE, (c->hint_y + oy) * n / BC_SCALE_ONE);
-    } else {
-        bc_wire_line(&c->server->wire, "WINDOW lock %u off", c->window);
+        snprintf(place, sizeof(place), " %.2f %.2f", (c->hint_x + ox) * n / BC_SCALE_ONE,
+                 (c->hint_y + oy) * n / BC_SCALE_ONE);
     }
-    logf_("window %u: the program let the pointer go", c->window);
+    bc_wire_line(&c->server->wire, "WINDOW lock %u off%s", c->window, place);
+    logf_("window %u: the program let the pointer go%s%s", c->window, place[0] ? " at" : "", place);
     c->window = 0;
     c->active = 0;
 }

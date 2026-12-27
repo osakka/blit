@@ -782,6 +782,24 @@ def confined(server, a, ch, receiver, placement, point, origin):
             receiver.expect([ptr_line(40, 30)], 'a warp that came before the lock ended')
         time.sleep(0.3)
         check(server.pointer() == at_point(40, 30), 'after a lock of %.1f s the pointer is at %s' % (held, server.pointer()))
+    # The picture away for a moment, as while a desktop draws its window
+    # anew: the warp waits for it; not once the hand has moved.
+    for moved in (False, True):
+        before = server.pointer()
+        a.write('\033_Ga=d,d=i,i=7,q=2\033\\')
+        wait_for(lambda: not a.graphics(7)['placements'], 'the placement was not removed for the warp')
+        warp(70, 20) if not moved else warp(30, 40)
+        if moved:
+            server.inject({'kind': 'pointer_relative', 'dx': 1, 'dy': 0})
+        place(a, 7, 3, 5, 20, 5)
+        wait_for(lambda: a.graphics(7)['placements'], 'the picture was not placed again')
+        want = (before[0] + 1, before[1]) if moved else at_point(70, 20)
+        time.sleep(0.6)
+        check(server.pointer() == want, 'a warp while the picture was away (moved %s): %s, not %s'
+              % (moved, server.pointer(), want))
+    check(server.input(a.id)['last_error'] == 'warp-hand-moved', server.input(a.id)['last_error'])
+    warp(40, 30)
+    wait_for(lambda: server.pointer() == at_point(40, 30), 'the pointer did not go back for the next case')
     a.write('\033[?7701h')
     wait_for(lambda: server.locked(a.id), 'no lock for the warp a new lock drops')
     warp(60, 35)
@@ -793,7 +811,7 @@ def confined(server, a, ch, receiver, placement, point, origin):
     check(server.pointer() == at_point(40, 30), 'a warp outlived the start of a new lock: %s' % (server.pointer(),))
     check(state(server, a.id, 7) == 'live', 'the route did not outlive its warps')
     receiver.drain()
-    return 'warp=placed,waits-for-its-lock,dropped-at-a-new-one,off-picture-ignored confine=shown,clamped@0,0+%d,%d,absolute_only,raw_to_holder,buttons,undrawn=relative,released=absolute' % (
+    return 'warp=placed,waits-for-its-lock+picture,dropped-at-a-new-one+hand,off-picture-ignored confine=shown,clamped@0,0+%d,%d,absolute_only,raw_to_holder,buttons,undrawn=relative,released=absolute' % (
         at['width'] - 1, at['height'] - 1)
 
 

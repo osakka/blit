@@ -140,8 +140,9 @@ struct BlitFrameInput {
     BlitFrameMember members[BLIT_FRAME_INPUT_MEMBERS];
     int member_count;
     BlitFrameView view;     /* the route's own picture's (INPUT view) */
-    uint64_t warp_until_us; /* INPUT warp came while the lock was still held: until when it waits */
+    uint64_t warp_until_us; /* INPUT warp not done yet: until when it waits */
     double warp[2];
+    float warp_from[2];         /* Blit's pointer when it came */
     unsigned long warp_lock;    /* the session's lock it came under or after: dropped at a new one */
 };
 
@@ -1229,18 +1230,27 @@ static int frame_input_warp(BlitRuntime *runtime, BlitFrameClient *client, BlitF
 }
 
 /* The lock's release comes through the terminal and the warp through this
-   channel, so either may be first: a warp under the desktop's own lock waits
-   for its end, half a second at most, and not into a new one. One that cannot be done is not answered:
-   `INPUT error` says a route is refused or gone, and this one is neither. */
+   channel, so either may be first; and a desktop drawing the window anew has
+   its picture off the screen for a moment. So a warp waits for both, half a
+   second at most: not into a new lock, and not once the hand has moved the
+   pointer. One that cannot be done is not answered: `INPUT error` says a
+   route is refused or gone, and this one is neither. */
 static void frame_input_warp_try(BlitRuntime *runtime, BlitFrameClient *client, BlitFrameInput *in)
 {
-    const BlitSession *session = find_session_id(runtime, client->session_id);
-    int same = session != NULL && session->terminal_pointer_lock_takes == in->warp_lock;
-    if (same && pointer_lock_session(runtime) != NULL && monotonic_us() < in->warp_until_us)
-        return;
+    BlitSession *session = find_session_id(runtime, client->session_id);
+    const char *why = NULL;
+    if (session == NULL || session->terminal_pointer_lock_takes != in->warp_lock)
+        why = "warp-new-lock";
+    else if (runtime->pointer_x != in->warp_from[0] || runtime->pointer_y != in->warp_from[1])
+        why = "warp-hand-moved";
+    else if (pointer_lock_session(runtime) != NULL || !frame_input_warp(runtime, client, in)) {
+        if (monotonic_us() < in->warp_until_us)
+            return;
+        why = pointer_lock_session(runtime) != NULL ? "warp-lock-kept" : "warp-not-placed";
+    }
     in->warp_until_us = 0;
-    if (!same || pointer_lock_session(runtime) != NULL || !frame_input_warp(runtime, client, in))
-        frame_input_error(find_session_id(runtime, client->session_id), "warp-not-placed");
+    if (why != NULL)
+        frame_input_error(session, why);
 }
 
 /* Under pointer lock: the raw sum the locked program is sent, as relative
@@ -1757,6 +1767,8 @@ static void frame_input_request(BlitRuntime *runtime, BlitFrameClient *client,
         }
         client->inputs[slot]->warp[0] = warp[0];
         client->inputs[slot]->warp[1] = warp[1];
+        client->inputs[slot]->warp_from[0] = runtime->pointer_x;
+        client->inputs[slot]->warp_from[1] = runtime->pointer_y;
         {
             const BlitSession *session = find_session_id(runtime, client->session_id);
             client->inputs[slot]->warp_lock = session != NULL ? session->terminal_pointer_lock_takes : 0;

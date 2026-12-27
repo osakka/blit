@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Live diagnostic gate. When BLIT_AUTH_TOKEN is set, both requests carry it as
+# Against gate_with_server.sh's server (BLIT_TEST_SERVER), or a live host named
+# as its argument. When BLIT_AUTH_TOKEN is set, both requests carry it as
 # a bearer token, so the gate also runs against an installed host; without it
 # the server must be one that has no token configured.
 
-base=${1:?usage: screenshot_nonblocking_gate.sh http://host:8080 [display-id]}
+base=${1:-${BLIT_TEST_SERVER:?usage: screenshot_nonblocking_gate.sh http://host:8080 [display-id]}}
 display=${2:-display-1}
 shot=$(mktemp "${TMPDIR:-/tmp}/blit-screenshot-gate.XXXXXX.bmp")
 version=$(mktemp "${TMPDIR:-/tmp}/blit-screenshot-gate.XXXXXX.json")

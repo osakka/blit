@@ -258,7 +258,10 @@ execute_gate() {
             # Not "failed", not retried: it took longer than it is allowed to.
             g_detail="rc=$rc TIMEOUT after ${g_limit}s: $last"
         else
-            g_detail="rc=$rc $last"
+            # The line that says what failed, where the gate has one: with
+            # its errors and its results on two streams it is often not the last.
+            why=$(printf '%s\n' "$out" | grep -aE '^[A-Z0-9_]+_FAIL( |$)' | tail -1 | cut -c1-400) || why=''
+            g_detail="rc=$rc ${why:-$last}"
         fi
         # A failure's whole output is kept for reading, outside the run's
         # scratch directory (which goes when the run ends) and outside /tmp.
@@ -693,6 +696,8 @@ suite_hibr() {
     # Skips (77) without Xwayland 23.1 or later on PATH, or without libxcb
     # (tools/build-flags.sh).
     run_gate xwayland_gate.sh sh "$ROOT"/tools/tests/xwayland_gate.sh
+    # The real Hibr desktop, compositor and Xwayland together, with a game.
+    run_serial_gate hibr_games_gate.sh sh "$ROOT"/tools/tests/hibr_games_gate.sh
     # ADR 0228 phase 1, milestone B: GET /v1/input/keymap compiles with
     # libxkbcommon and types what Blit types. Needs xkbcommon
     # (tools/build-flags.sh).
@@ -776,16 +781,17 @@ suite_timing() {
     run_serial_gate frame_rate_gate.rb ruby tools/tests/frame_rate_gate.rb
     run_serial_gate terminal_soak_gate.rb sh "$ROOT"/tools/tests/gate_with_server.sh \
         $((BASE_PORT + 2)) ruby tools/tests/terminal_soak_gate.rb
+    run_serial_gate screenshot_nonblocking_gate.sh sh "$ROOT"/tools/tests/gate_with_server.sh \
+        $((BASE_PORT + 3)) "$ROOT"/tools/tests/screenshot_nonblocking_gate.sh
     # Physical multi-display and the live screenshot gate assert against a
     # named running host, not a local fixture.
     if [ -n "$LIVE" ]; then
         run_serial_gate physical_multi_display_gate.rb env \
             BLIT_GATE_SERVER="$LIVE" ruby tools/tests/physical_multi_display_gate.rb
-        run_serial_gate screenshot_nonblocking_gate.sh \
+        run_serial_gate screenshot_nonblocking_live \
             "$ROOT"/tools/tests/screenshot_nonblocking_gate.sh "$LIVE" display-1
     else
         skip_gate physical_multi_display_gate.rb "set BLIT_GATE_LIVE to a host URL"
-        skip_gate screenshot_nonblocking_gate.sh "set BLIT_GATE_LIVE to a host URL"
     fi
 }
 

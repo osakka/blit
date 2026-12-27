@@ -80,7 +80,14 @@ part() {
     printf '\n== %s\n' "$name"
     { "$@" 2>&1 && echo 0 >"$scratch/log/$name.status" || echo 1 >"$scratch/log/$name.status"; } |
         tee "$scratch/log/$name"
-    [ "$(cat "$scratch/log/$name.status")" = 0 ] || failed="$failed $name"
+    [ "$(cat "$scratch/log/$name.status")" = 0 ] && return 0
+    failed="$failed $name"
+    # The box is gone after the run, and what a gate said with it: its end,
+    # here. A failure nobody can read sends good work back.
+    sed -n 's/^    output: //p' "$scratch/log/$name" | while read -r said; do
+        printf '\n-- %s\n' "${said##*/}"
+        tail -c 6000 "$said" 2>/dev/null || true
+    done
 }
 
 as_account tools/build-tcc.sh
