@@ -5031,7 +5031,7 @@ components:
               oneOf:
                 - type: 'null'
                 - type: object
-                  required: [waited_ms, frame_rate_max_render_ms, frame_rate_missed_deadlines, missed_deadlines, loop_gap_window_max_ms, max_loop_gap_ms, max_evdev_scan_ms]
+                  required: [waited_ms, frame_rate_max_render_ms, frame_rate_missed_deadlines, missed_deadlines, loop_gap_window_max_ms, max_loop_gap_ms, max_evdev_scan_ms, hud_mean_update_ms]
                   properties:
                     waited_ms: {type: number, minimum: 0, description: That waiting, since the thread began.}
                     frame_rate_max_render_ms: {type: number, minimum: 0}
@@ -5040,6 +5040,7 @@ components:
                     loop_gap_window_max_ms: {type: number, minimum: 0}
                     max_loop_gap_ms: {type: number, minimum: 0}
                     max_evdev_scan_ms: {type: number, minimum: 0}
+                    hud_mean_update_ms: {type: number, minimum: 0, description: '`hud.mean_update_ms` of /v1/diagnostics.'}
                   additionalProperties: false
             frame_rate_max_render_ms: {type: number, minimum: 0}
             frame_rate_missed_deadlines: {type: integer, minimum: 0}

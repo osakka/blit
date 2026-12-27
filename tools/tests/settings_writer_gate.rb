@@ -87,6 +87,12 @@ Dir.mktmpdir('blit-settings-writer') do |root|
 
     # One slow save: the PUT waits for it; the loop does not.
     before = get('/v1/settings')
+    # The loop's own worst gap (ADR 0250): how long a request takes also
+    # says how busy the host is, and so this gate.
+    loop_gap = lambda do
+      performance = get('/v1/diagnostics/runtime')['performance']
+      (performance['own'] || performance)['max_loop_gap_ms']
+    end
     presents_before = get('/v1/diagnostics').dig('render', 'outputs', 0, 'present_calls')
     result = nil
     writer = Thread.new { result = put.call(11) }
@@ -111,7 +117,10 @@ Dir.mktmpdir('blit-settings-writer') do |root|
     check(code == 200 && reply.dig('storage', 'state') == 'clean',
           "slow save receipt: #{code} #{reply.is_a?(Hash) ? reply['storage'] : reply}")
     check(took >= DELAY_MS / 1000.0 * 0.9, "PUT answered before its save was durable: #{took.round(2)} s")
-    check(worst < 0.25, "the loop waited on the disk: GET /v1/version took #{(worst * 1000).round} ms")
+    gap = loop_gap.call
+    check(gap < 250,
+          "the loop waited on the disk: its own gap was #{gap.round} ms; GET /v1/version took #{(worst * 1000).round} ms")
+    check(worst < DELAY_MS / 1000.0, "no request was answered during the save: #{(worst * 1000).round} ms")
     check(pending_seen, 'storage never reported pending during the save')
     presents_after = get('/v1/diagnostics').dig('render', 'outputs', 0, 'present_calls')
     check(presents_after - presents_before >= 20,

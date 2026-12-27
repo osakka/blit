@@ -95,8 +95,11 @@ Dir.mktmpdir('blit-open') do |root|
     (1...NODES).each { |index| File.write(File.join(root, "event#{index}"), '') }
     sleep(NODES * OPEN_DELAY_US / 1_000_000.0 + 2.0)
     performance = get('/v1/diagnostics/runtime').fetch('performance')
-    gap = performance.fetch('max_loop_gap_ms')
-    scan = performance.fetch('max_evdev_scan_ms')
+    # Blit's own time, without waiting for a processor (ADR 0250): the open's
+    # injected delay is a sleep, and stays in it.
+    own = performance['own'] || performance
+    gap = own.fetch('max_loop_gap_ms')
+    scan = own.fetch('max_evdev_scan_ms')
     opens = performance.fetch('evdev_scan_opens')
 
     if gap > LOOP_GAP_BUDGET_MS

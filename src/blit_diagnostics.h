@@ -590,10 +590,11 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
                  "{\"waited_ms\":%.3f,\"frame_rate_max_render_ms\":%.3f,"
                  "\"frame_rate_missed_deadlines\":%llu,\"missed_deadlines\":%llu,"
                  "\"loop_gap_window_max_ms\":%.3f,\"max_loop_gap_ms\":%.3f,"
-                 "\"max_evdev_scan_ms\":%.3f}",
+                 "\"max_evdev_scan_ms\":%.3f,\"hud_mean_update_ms\":%.3f}",
                  (double)own_time_waited_us() / 1000.0, runtime->own.render_ms,
                  runtime->own.window_missed, runtime->own.missed, runtime->own.loop_ms,
-                 runtime->own.max_loop_ms, runtime->own.max_evdev_scan_ms);
+                 runtime->own.max_loop_ms, runtime->own.max_evdev_scan_ms,
+                 runtime->hud_updates != 0 ? runtime->own.hud_total_ms / (double)runtime->hud_updates : 0.0);
     if (desktop_cpu_ms >= 0) snprintf(desktop_cpu, sizeof(desktop_cpu), "%.3f", desktop_cpu_ms);
     getloadavg(&system_load, 1);
 

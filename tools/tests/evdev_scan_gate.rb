@@ -87,8 +87,9 @@ unless [performance['last_evdev_mouse_device_present'],
   abort 'evdev scan gate: source presence fields must be JSON booleans'
 end
 opens = performance.fetch('evdev_scan_opens')
-scan_ms = performance.fetch('max_evdev_scan_ms')
-loop_gap_ms = performance.fetch('max_loop_gap_ms')
+own = performance['own'] || performance     # without waiting for a processor (ADR 0250)
+scan_ms = own.fetch('max_evdev_scan_ms')
+loop_gap_ms = own.fetch('max_loop_gap_ms')
 # A device that is two kinds at once needs a second open, because each kind
 # drains its own fd and a shared open file description would let whichever
 # read first consume the other's events. So the bound is one probe per path

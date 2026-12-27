@@ -102,8 +102,8 @@ Dir.mktmpdir('blit-glyph-import-live') do |work|
     check(code == 201, "a drawing session (#{code})")
     sleep 1.5
     before = performance
-    check(before['max_loop_gap_ms'] < BOUND_MS,
-          "before the import the loop's worst gap is #{before['max_loop_gap_ms'].round(1)} ms, under the bound")
+    own = (before['own'] || before)['max_loop_gap_ms']
+    check(own < BOUND_MS, "before the import the loop's own worst gap is #{own.round(1)} ms, under the bound")
 
     sent_at = nil
     result = nil
@@ -153,7 +153,11 @@ Dir.mktmpdir('blit-glyph-import-live') do |work|
     still = [still, (answered - since) * 1000.0].max if since
     # The server's own worst loop gap: a new worst during the window is
     # the import's (the pane alone never comes near the bound).
-    gap = after['max_loop_gap_ms'] > before['max_loop_gap_ms'] ? after['max_loop_gap_ms'] : 0.0
+    # Its own time, without waiting for a processor (ADR 0250).
+    own_before, own_after = [before, after].map { |p| (p['own'] || p)['max_loop_gap_ms'] }
+    gap = own_after > own_before ? own_after : 0.0
+    # What the server waited for a processor meanwhile is the host's.
+    waited = after['own'] ? after['own']['waited_ms'] - before['own']['waited_ms'] : 0.0
 
     check(code == 201 && body.is_a?(Hash) && body['verified'] == true && body['set'] == 'x-big',
           "the big set imported: #{code} #{body.inspect[0, 200]}")
@@ -163,9 +167,10 @@ Dir.mktmpdir('blit-glyph-import-live') do |work|
           "a DELETE of the set meanwhile: #{removal} #{removal_body.is_a?(Hash) ? removal_body['code'] : removal_body.to_s[0, 80]}")
     check(samples.size >= 3 && samples.all? { |s| s[2] == 200 },
           "GET /v1/diagnostics/runtime asked #{samples.size} times over the #{window_ms.round} ms the import was in flight")
-    check(worst < BOUND_MS, "and it answered within #{BOUND_MS.round} ms every time (worst #{worst.round(1)} ms)")
+    check(worst - waited < BOUND_MS, "and it answered within #{BOUND_MS.round} ms every time (worst #{worst.round(1)} ms, " \
+          "the server waited #{waited.round(1)} ms for a processor)")
     check(gap < BOUND_MS, "the loop never paused #{BOUND_MS.round} ms (new max_loop_gap_ms #{gap.round(1)})")
-    check(presents >= 3 && still < BOUND_MS + 100,
+    check(presents >= 3 && still - waited < BOUND_MS + 100,
           "the drawing pane kept being presented: #{presents} presents, never #{(BOUND_MS + 100).round} ms " \
           "without one (longest #{still.round} ms)")
     loop_us = body.is_a?(Hash) ? body['loop_us'] : nil

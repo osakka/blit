@@ -291,7 +291,9 @@ Dir.mktmpdir('blit-performance-panel') do |root|
   check(idle[1].start_with?('draws   0/s') && idle[2] == 'why     nothing drawn',
         "the panel counts its own frames as draws: #{idle[1..2]}")
   cost = get('/v1/diagnostics')['hud']
-  check(cost['mean_update_ms'] < 0.5, "an update costs #{cost['mean_update_ms']} ms on average")
+  own = get('/v1/diagnostics/runtime')['performance']['own']     # without waiting for a processor (ADR 0250)
+  mean = own ? own['hud_mean_update_ms'] : cost['mean_update_ms']
+  check(mean < 0.5, "an update costs #{mean} ms on average (wall #{cost['mean_update_ms']})")
 
   # Translucent: the background is the pane's colour blended with the
   # panel's, (src * a + dst * (255 - a) + 127) / 255 with a = 50 * 255 / 100.

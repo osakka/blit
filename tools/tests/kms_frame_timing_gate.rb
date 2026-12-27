@@ -87,7 +87,7 @@ end
 # through the settings resource -- the way a host is A/B tested.
 port = gate_port(Integer(ENV.fetch('BLIT_GATE_PORT', '19263'), 10))
 late = immediate = nil
-setting_failures = setting_failures
+setting_failures = []
 Dir.mktmpdir('blit-frame-timing') do |root|
   env = { **gate_display_env, 'BLIT_PSF_FONT' => FONT,
           'BLIT_DRM_MOCK_VBLANK_HZ' => HZ.to_s,
@@ -122,7 +122,7 @@ Dir.mktmpdir('blit-frame-timing') do |root|
     Process.wait(server) rescue nil
   end
 end
-failures = []
+failures = setting_failures
 failures << "timing modes not reported: #{immediate[:timing]}/#{late[:timing]}" unless
   immediate[:timing] == 'immediate' && late[:timing] == 'late'
 failures << format('late compose waits %.1f ms per flip, immediate %.1f: expected at most 65%%',
