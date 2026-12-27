@@ -142,9 +142,12 @@ says so, and Hibr's frame stays off, as for Firefox.
 
 ## Not yet
 
-- **X11 programs**: Big Picture full screen and Proton games --
-  [ADR 0228](adr/0228-blit-is-the-compositor-for-programs.md) phase 2's
-  milestone E (Gitea #169).
+- **Steam games, the last of it**: Steam and its games run, and are played
+  on a real machine. Still open: a measured proof that a Proton game keeps
+  the display's refresh rate
+  ([ADR 0228](adr/0228-blit-is-the-compositor-for-programs.md) phase 2's
+  milestone E, Gitea #169), and a mouse that can stop working in a game
+  after you leave it and come back (Gitea #240).
 - **Programs' menus in Hibr's bar** (the global menu): Blit's side is in
   0.3.77, Hibr's to follow. Qt and KDE programs, and GTK 3 ones with the
   appmenu module, get it; Firefox and GTK 4 programs keep their own menus.
