@@ -93,6 +93,15 @@ staging=/var/lib/blit/updates
 helper_pid=
 supervisor_pid=
 helper_supervisor=
+# The stand-in systemctl away, and the container's own back where it has one.
+stand_in_gone() {
+    if grep -q blit-rollback-rehearsal /usr/bin/systemctl 2>/dev/null; then
+        rm -f /usr/bin/systemctl
+    fi
+    if [ -e "$work/systemctl.real" ]; then
+        mv "$work/systemctl.real" /usr/bin/systemctl
+    fi
+}
 cleanup() {
     touch "$work/stop"
     for p in "$helper_pid" "$supervisor_pid" "$helper_supervisor"; do
@@ -101,9 +110,7 @@ cleanup() {
     for f in "$work/server.pid" "$work/helper.pid"; do
         [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true
     done
-    if grep -q blit-rollback-rehearsal /usr/bin/systemctl 2>/dev/null; then
-        rm -f /usr/bin/systemctl
-    fi
+    stand_in_gone
     command -v gate_display_cleanup >/dev/null 2>&1 && gate_display_cleanup
     rm -rf "$work"
 }
@@ -468,8 +475,13 @@ gate_display_setup || fail "smoke: no mock display"
 port=$(gate_port "${BLIT_ROLLBACK_PORT:-19271}")
 base=http://127.0.0.1:$port
 
-[ ! -e /usr/bin/systemctl ] || grep -q blit-rollback-rehearsal /usr/bin/systemctl ||
-    fail "smoke: a real systemctl is here; this rehearsal stands in for systemd"
+# The build environment has systemd's files (systemd_guest.sh boots them), but
+# none runs in it; where one does, nothing may stand in for it.
+[ ! -d /run/systemd/system ] ||
+    fail "smoke: systemd runs here; this rehearsal stands in for it"
+if [ -e /usr/bin/systemctl ] && ! grep -q blit-rollback-rehearsal /usr/bin/systemctl; then
+    mv /usr/bin/systemctl "$work/systemctl.real"
+fi
 cat >/usr/bin/systemctl <<EOF
 #!/bin/sh
 # blit-rollback-rehearsal: a stand-in for systemd in a throwaway container.
@@ -560,7 +572,7 @@ smoke_stop() {
     kill "$(cat "$work/server.pid" 2>/dev/null)" "$(cat "$work/helper.pid" 2>/dev/null)" 2>/dev/null || true
     supervisor_pid=
     helper_supervisor=
-    rm -f /usr/bin/systemctl
+    stand_in_gone
 }
 
 api_token=$(sed -n 's/^BLIT_AUTH_TOKEN=//p' /etc/blit/blit.env)
