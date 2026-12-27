@@ -759,6 +759,9 @@ def confined(server, a, ch, receiver, placement, point, origin):
     # nothing moves; the route lives on either way.
     def warp(sx, sy):
         ch.line('INPUT warp 7 %.2f %.2f\n' % (sx * FRAME_W / at['width'], sy * FRAME_H / at['height']))
+        # Taken, before anything that comes to Blit another way (the API, the
+        # terminal): what is answered on this channel comes after it.
+        check(ch.ask('INPUT hold 7 relative\n') == b'INPUT ok 7\n', 'no answer after a warp')
     warp(20, 15)
     receiver.expect([ptr_line(20, 15)], 'a warp')
     check(server.pointer() == at_point(20, 15), 'a warp put the pointer at %s' % (server.pointer(),))
@@ -1286,8 +1289,9 @@ def sock():
         # The absolute pointer, in the picture's own pixels (its 320x160
         # frame), wherever and however large it is drawn. The surface's
         # origin on the display, from the session's own pixel reports.
+        reported = len(a.sent())    # not a report of a motion before this one
         server.inject({'kind': 'pointer_motion', 'x': 301, 'y': 101})
-        report = wait_for(lambda: re.findall(rb'\x1b\[<35;(\d+);(\d+)M', a.sent()),
+        report = wait_for(lambda: re.findall(rb'\x1b\[<35;(\d+);(\d+)M', a.sent()[reported:]),
                           'no pixel report: %r' % a.sent()[-200:])[-1]
         origin = (301 - (int(report[0]) - 1), 101 - (int(report[1]) - 1))
         receiver.drain()  # motion so far was outside the picture
