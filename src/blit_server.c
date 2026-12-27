@@ -2,6 +2,7 @@
 #include <linux/input.h>
 #include <dirent.h>
 #include "blit_kms.h"
+#include "blit_own_time.h"       /* ADR 0250: time without waiting for a processor */
 #include "blit_pointer_shake.h"
 #include "blit_pointer_busy.h"     /* ADR 0235: the busy pointer's settings */   /* ADR 0234: shake to find the pointer */
 #include "blit_vt.h"
@@ -2358,8 +2359,19 @@ int main(int argc, char **argv)
                 runtime.diagnostic_max_loop_gap_ms = gap;
             if (gap > runtime.diagnostic_loop_window_current_max_gap_ms)
                 runtime.diagnostic_loop_window_current_max_gap_ms = gap;
+            {
+                /* The waiting that is in the gap: not that in select(),
+                   whose time the gap has left out already. */
+                double own = gap - ((double)(own_time_waited_us() - runtime.own.loop) -
+                                    (double)(runtime.own.select_to - runtime.own.select_from)) / 1000.0;
+                if (own > gap) own = gap;
+                if (own < 0.0) own = 0.0;
+                if (own > runtime.own.max_loop_ms) runtime.own.max_loop_ms = own;
+                if (own > runtime.own.window_loop_ms) runtime.own.window_loop_ms = own;
+            }
         }
         runtime.diagnostic_last_loop_us = loop_started_us;
+        runtime.own.loop = own_time_waited_us();
         if (loop_started_us >= runtime.diagnostic_loop_window_started_us &&
             loop_started_us - runtime.diagnostic_loop_window_started_us >=
                 500000ULL) {
@@ -2370,15 +2382,21 @@ int main(int argc, char **argv)
             runtime.diagnostic_loop_window_max_gap_ms =
                 runtime.diagnostic_loop_window_current_max_gap_ms;
             runtime.diagnostic_loop_window_current_max_gap_ms = 0.0;
+            runtime.own.loop_ms = runtime.own.window_loop_ms;
+            runtime.own.window_loop_ms = 0.0;
             runtime.diagnostic_loop_window_started_us = loop_started_us;
         }
 
         reconnect_audio_devices(&runtime);
         {
-            uint64_t evdev_scan_started_us = monotonic_us();
+            uint64_t evdev_scan_waited = own_time_waited_us();
+            uint64_t evdev_scan_us = monotonic_us();
+            double own;
             reconnect_evdev_devices(&runtime);
-            runtime.diagnostic_last_evdev_scan_ms =
-                (double)(monotonic_us() - evdev_scan_started_us) / 1000.0;
+            evdev_scan_us = monotonic_us() - evdev_scan_us;
+            runtime.diagnostic_last_evdev_scan_ms = (double)evdev_scan_us / 1000.0;
+            own = (double)own_time_us(evdev_scan_us, evdev_scan_waited, own_time_waited_us()) / 1000.0;
+            if (own > runtime.own.max_evdev_scan_ms) runtime.own.max_evdev_scan_ms = own;
             if (runtime.diagnostic_last_evdev_scan_ms >
                 runtime.diagnostic_max_evdev_scan_ms)
                 runtime.diagnostic_max_evdev_scan_ms =
@@ -2649,11 +2667,13 @@ int main(int argc, char **argv)
             }
         timeout.tv_sec = wait_ms / 1000;
         timeout.tv_usec = (wait_ms % 1000) * 1000;
+        runtime.own.select_from = own_time_waited_us();
         select_started_us = monotonic_us();
         blit_vt_phase("select: waiting for events");
         ready = select(max_fd + 1, &readable, &writable, NULL, &timeout);
         runtime.diagnostic_last_select_ms =
             (double)(monotonic_us() - select_started_us) / 1000.0;
+        runtime.own.select_to = own_time_waited_us();
         if (runtime.diagnostic_last_select_ms >
             runtime.diagnostic_max_select_ms)
             runtime.diagnostic_max_select_ms =

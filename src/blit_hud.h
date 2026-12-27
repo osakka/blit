@@ -736,14 +736,17 @@ static uint32_t hud_update(BlitRuntime *runtime, uint64_t now)
 
 static void hud_tick(BlitRuntime *runtime, uint64_t now)
 {
-    uint64_t started, period;
+    uint64_t started, period, waited;
     uint32_t changed;
     if (!runtime->hud_enabled || now < runtime->hud_next_us)
         return;
     period = 1000000ULL / (uint64_t)(runtime->hud_hz > 0 ? runtime->hud_hz : 2);
+    waited = own_time_waited_us();
     started = monotonic_us();
     changed = hud_update(runtime, now);
-    runtime->hud_last_update_ms = (double)(monotonic_us() - started) / 1000.0;
+    started = monotonic_us() - started;
+    runtime->hud_last_update_ms = (double)started / 1000.0;
+    runtime->own.hud_total_ms += (double)own_time_us(started, waited, own_time_waited_us()) / 1000.0;
     runtime->hud_update_total_ms += runtime->hud_last_update_ms;
     if (runtime->hud_last_update_ms > runtime->hud_max_update_ms)
         runtime->hud_max_update_ms = runtime->hud_last_update_ms;

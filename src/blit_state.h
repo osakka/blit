@@ -1770,6 +1770,16 @@ typedef struct {
     unsigned long long diagnostic_frame_rate_window_sequence;
     unsigned long long diagnostic_frame_rate_window_missed_start;
     double diagnostic_frame_rate_window_max_render_ms;
+    /* The same without the loop thread's waiting for a processor
+       (blit_own_time.h, ADR 0250). */
+    struct {
+        uint64_t select_from, select_to, loop;   /* waited so far, at these points of the loop */
+        double window_render_ms, render_ms;
+        double window_loop_ms, loop_ms, max_loop_ms;
+        double max_evdev_scan_ms;
+        double hud_total_ms;
+        unsigned long long missed, window_missed_start, window_missed;
+    } own;
     unsigned long long pixel_frames_accepted;
     unsigned long long pixel_frame_errors;
     unsigned long long pixel_frames_pending[BLIT_MAX_DISPLAYS];

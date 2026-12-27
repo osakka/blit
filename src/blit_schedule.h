@@ -448,6 +448,10 @@ static void advance_render_schedule(BlitRuntime *runtime, uint64_t now,
         late = now - runtime->render_next_us[i];
         missed = late / period;
         runtime->render_missed_deadlines[i] += (unsigned long)missed;
+        /* Blit's own: without what the thread waited for a processor since
+           it last went to sleep. */
+        if (missed != 0)
+            runtime->own.missed += own_time_us(late, runtime->own.select_from, own_time_waited_us()) / period;
         /* Late compose takes its phase from the vblanks: allow the next
            frame half a refresh from now and let kms_aligned_due pick the
            point before the next vblank. Stepping the configured interval

@@ -203,12 +203,16 @@ static void surface_origin_px(BlitRuntime *runtime, const BlitSurface *surface,
 }
 
 static void finish_render_diagnostics(BlitRuntime *runtime,
-                                      uint64_t diagnostic_render_started)
+                                      uint64_t diagnostic_render_started,
+                                      uint64_t render_waited)
 {
     uint64_t now = monotonic_us();
     uint64_t elapsed = now - diagnostic_render_started;
     double milliseconds = (double)elapsed / 1000.0;
+    double own = (double)own_time_us(elapsed, render_waited, own_time_waited_us()) / 1000.0;
 
+    if (own > runtime->own.window_render_ms)
+        runtime->own.window_render_ms = own;
     runtime->diagnostic_last_render_ms = milliseconds;
     if (milliseconds > runtime->diagnostic_max_render_ms)
         runtime->diagnostic_max_render_ms = milliseconds;
@@ -233,6 +237,10 @@ static void finish_render_diagnostics(BlitRuntime *runtime,
         runtime->diagnostic_frame_rate_missed_deadlines =
             missed >= runtime->diagnostic_frame_rate_window_missed_start ?
             missed - runtime->diagnostic_frame_rate_window_missed_start : 0;
+        runtime->own.render_ms = runtime->own.window_render_ms;
+        runtime->own.window_render_ms = 0.0;
+        runtime->own.window_missed = runtime->own.missed - runtime->own.window_missed_start;
+        runtime->own.window_missed_start = runtime->own.missed;
         ++runtime->diagnostic_frame_rate_window_sequence;
         runtime->diagnostic_frame_rate_started_us =
             runtime->diagnostic_frame_rate_last_us;
@@ -451,6 +459,7 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
 {
     BlitFramePlan prepared_plan = *input_plan;
     uint64_t diagnostic_render_started = monotonic_us();
+    uint64_t render_waited = own_time_waited_us();
     BlitKmsSurfaceView views[BLIT_MAX_SESSIONS];
     BlitKmsOverlay kms_overlays[BLIT_MAX_OVERLAYS];
     int damage_consumed[BLIT_MAX_SESSIONS];
@@ -760,7 +769,7 @@ static void render_outputs(BlitRuntime *runtime, const BlitFramePlan *input_plan
             hud_only_mask |= 1U << surface_index;
     }
     record_kms_frame_submission(runtime, kms_submitted_output_mask, hud_only_mask);
-    finish_render_diagnostics(runtime, diagnostic_render_started);
+    finish_render_diagnostics(runtime, diagnostic_render_started, render_waited);
 }
 
 #endif

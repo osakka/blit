@@ -84,16 +84,24 @@ begin
                                  'height' => surface_height})
   session_id = session.fetch('id')
   samples = []
+  windows = {}
+  # Every window is judged, not one: a stall once a second is in every other.
   deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 12
   while Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
     samples << request(base, Net::HTTP::Get, '/v1/diagnostics/runtime')
     performance = samples.last.fetch('performance')
-    break if performance.fetch('frame_rate_window_sequence') >= required_window_sequence &&
-              performance.fetch('frame_rate_window_ms').between?(500, 2000) &&
-              performance.fetch('frame_rate_hz') > 0 &&
-              performance.fetch('terminal_bytes') > baseline_terminal_bytes
-    sleep 0.25
+    if performance.fetch('frame_rate_window_sequence') >= required_window_sequence &&
+       performance.fetch('frame_rate_window_ms').between?(500, 2000) &&
+       performance.fetch('frame_rate_hz') > 0 &&
+       performance.fetch('terminal_bytes') > baseline_terminal_bytes
+      windows[performance.fetch('frame_rate_window_sequence')] ||=
+        performance.merge('sampled_at' => Process.clock_gettime(Process::CLOCK_MONOTONIC))
+    end
+    break if windows.length >= 5
+
+    sleep 0.1
   end
+  raise "only #{windows.length} of 5 windows measured" if windows.length < 5
 
   performance = samples.last.fetch('performance')
   %w[loop_gap_window_ms loop_gap_window_sequence loop_gap_window_max_ms].each do |name|
@@ -118,20 +126,42 @@ begin
   raise 'frame-rate window did not advance during workload' unless
     performance.fetch('frame_rate_window_sequence') >= required_window_sequence
   raise 'frame-rate measurement is zero' unless performance.fetch('frame_rate_hz') > 0
-  raise format('frame-rate below required minimum: %.3f < %.3f Hz',
-               performance.fetch('frame_rate_hz'), minimum_hz) unless
-    performance.fetch('frame_rate_hz') >= minimum_hz
+  # The rate is Blit's to keep only while the program writes that often: it
+  # forks for each line, which a busy host starves first.
+  fed = windows.values.each_cons(2).filter_map do |before, window|
+    lines = (window.fetch('terminal_bytes') - before.fetch('terminal_bytes')) / (surface_width + 2.0)
+    window if lines / (window.fetch('sampled_at') - before.fetch('sampled_at')) >= minimum_hz * 1.2
+  end
+  raise "not measured: the program wrote too seldom in all but #{fed.length} of #{windows.length - 1} windows" if
+    fed.length < 2
+  fed.each do |window|
+    raise format('frame-rate below required minimum: %.3f < %.3f Hz',
+                 window.fetch('frame_rate_hz'), minimum_hz) unless
+      window.fetch('frame_rate_hz') >= minimum_hz
+  end
   maximum_hz = target_refresh_hz * 1.25
   raise format('producer burst escaped refresh coalescing: %.3f > %.3f Hz',
                performance.fetch('frame_rate_hz'), maximum_hz) unless
     performance.fetch('frame_rate_hz') <= maximum_hz
   raise 'frame-rate measurement is stale' unless performance.fetch('frame_rate_age_ms') <= 2000
   raise 'frame-rate frame count invalid' unless performance.fetch('frame_rate_frames') >= 1
-  raise 'refresh deadline was missed' unless performance.fetch('frame_rate_missed_deadlines').zero?
-  raise format('full-scene render exceeded budget: %.3f > %.3f ms',
-               performance.fetch('frame_rate_max_render_ms'),
-               max_render_budget_ms) unless
-    performance.fetch('frame_rate_max_render_ms') <= max_render_budget_ms
+  # The limits are on Blit's own time: without what its thread waited for a
+  # processor (`own`, ADR 0250), which is the host's. Its locks, sleeps and
+  # calls that block are in it. Wall time where the kernel does not count.
+  windows.each_value do |window|
+    own = window['own'] || window
+    said = format('own %.3f ms, wall %.3f ms; missed own %d, wall %d',
+                  own.fetch('frame_rate_max_render_ms'), window.fetch('frame_rate_max_render_ms'),
+                  own.fetch('frame_rate_missed_deadlines'), window.fetch('frame_rate_missed_deadlines'))
+    raise "refresh deadline was missed: #{said}" unless own.fetch('frame_rate_missed_deadlines').zero?
+    raise "full-scene render exceeded its budget of #{max_render_budget_ms} ms: #{said}" unless
+      own.fetch('frame_rate_max_render_ms') <= max_render_budget_ms
+  end
+  worst = windows.values.max_by { |w| w.fetch('frame_rate_max_render_ms') }
+  puts format('FRAME_RATE_WINDOWS n=%d own_ms=%s wall_ms=%s wall_missed=%d', windows.length,
+              windows.values.map { |w| format('%.1f', (w['own'] || w).fetch('frame_rate_max_render_ms')) }.join(','),
+              windows.values.map { |w| format('%.1f', w.fetch('frame_rate_max_render_ms')) }.join(','),
+              worst.fetch('frame_rate_missed_deadlines'))
   puts format('FRAME_RATE_PASS hz=%.3f min_hz=%.3f max_hz=%.3f frames=%d window_ms=%d age_ms=%d window_max_render_ms=%.3f render_budget_ms=%.3f target_interval_ms=%.3f window_missed_deadlines=%d terminal_bytes=%d',
               performance.fetch('frame_rate_hz'),
               minimum_hz,

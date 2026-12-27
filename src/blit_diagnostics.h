@@ -569,6 +569,7 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
     struct rusage process_usage;
     double process_cpu_ms = 0, desktop_cpu_ms = -1, system_load = 0;
     char desktop_cpu[64] = "null";
+    char own[320] = "null";
     unsigned long long glyph_hits = 0, glyph_misses = 0;
     blit_raster_cache_counts(runtime->font.raster_state, &glyph_hits, &glyph_misses);
     memset(&process_usage, 0, sizeof(process_usage));
@@ -584,6 +585,15 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
             break;
         }
     }
+    if (own_time_known())
+        snprintf(own, sizeof(own),
+                 "{\"waited_ms\":%.3f,\"frame_rate_max_render_ms\":%.3f,"
+                 "\"frame_rate_missed_deadlines\":%llu,\"missed_deadlines\":%llu,"
+                 "\"loop_gap_window_max_ms\":%.3f,\"max_loop_gap_ms\":%.3f,"
+                 "\"max_evdev_scan_ms\":%.3f}",
+                 (double)own_time_waited_us() / 1000.0, runtime->own.render_ms,
+                 runtime->own.window_missed, runtime->own.missed, runtime->own.loop_ms,
+                 runtime->own.max_loop_ms, runtime->own.max_evdev_scan_ms);
     if (desktop_cpu_ms >= 0) snprintf(desktop_cpu, sizeof(desktop_cpu), "%.3f", desktop_cpu_ms);
     getloadavg(&system_load, 1);
 
@@ -612,6 +622,7 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
         "\"frames\":%llu,\"last_frame_gap_ms\":%.3f,"
         "\"max_frame_gap_ms\":%.3f,\"last_render_ms\":%.3f,"
         "\"max_render_ms\":%.3f,\"missed_deadlines\":%llu,"
+        "\"own\":%s,"
         "\"last_inject_us\":%llu,\"frame_rate_max_render_ms\":%.3f,"
         "\"frame_rate_missed_deadlines\":%llu,"
         "\"frame_rate_window_sequence\":%llu,"
@@ -707,6 +718,7 @@ static void runtime_diagnostics_json(BlitRuntime *runtime, char *body,
         runtime->diagnostic_last_render_ms,
         runtime->diagnostic_max_render_ms,
         diagnostic_missed_deadlines(runtime),
+        own,
         (unsigned long long)runtime->diagnostic_last_inject_us,
         runtime->diagnostic_frame_rate_max_render_ms,
         runtime->diagnostic_frame_rate_missed_deadlines,

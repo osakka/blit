@@ -225,8 +225,25 @@ static void mock_arm(int fd)
     }
     timerfd_settime(fd, TFD_TIMER_ABSTIME, &when, NULL);
 }
+/* A slow Blit, for gates that must notice one: BLIT_DRM_MOCK_SLOW is
+   sleep|spin:MICROSECONDS:EVERY_MILLISECONDS, spent in a flip (inside Blit's
+   timed render), at each one or at most once in that time. */
+static void mock_slow(void)
+{
+    static unsigned long long last;
+    const char *slow = getenv("BLIT_DRM_MOCK_SLOW");
+    unsigned us = 0, every = 0;
+    char how[8];
+    unsigned long long now = mock_now_us();
+    if (slow == NULL || sscanf(slow, "%7[a-z]:%u:%u", how, &us, &every) != 3) return;
+    if (last != 0 && now - last < every * 1000ULL) return;
+    last = now;
+    if (strcmp(how, "sleep") == 0) usleep(us);
+    else while (mock_now_us() - now < us) {}
+}
 int drmModePageFlip(int fd, uint32_t crtc, uint32_t fb, uint32_t flags, void *data)
 {
+    mock_slow();
     (void)crtc; (void)fb; (void)flags;
     if (pending_count >= 256) return -1;
     pending[pending_count].data = data;
