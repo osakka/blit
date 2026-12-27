@@ -464,3 +464,23 @@ xwayland_gate's dragout part -- the X stand-in's DND window the icon, 64x48
 at -8,-6, gone at the end -- plain and ASan/UBSan; real GTK3: its Wayland
 drag icon (32x32 frames) and, under Xwayland in a throwaway container, its
 X drag window (32x32 frames, at the pointer).
+
+## Amended 2026-12-27 (0.3.158): an X drag icon's place is the program's own
+
+It was measured once, at the announcement, from Blit's newest pointer. A
+program on a busy machine is motions behind that pointer, and its icon then
+hung that far off for the whole drag (Worca's box: one motion; 40 pixels in
+the test). Now it is where the icon's window stands at each XdndPosition,
+from the position that message gives: GTK 3 and 4, Qt and Chromium move the
+icon and then say the position, for one motion and on one connection, so the
+two belong together. It is said again only past 2 pixels, a toolkit's
+rounding. An X drag that breaks off now says `WINDOW gone` for its icon too.
+
+Not covered: a program that says the position first and moves the icon after
+is one motion off; an icon made after the last position is placed from that
+one until the next.
+
+Evidence: xwayland_gate's dragicon part, every motion queued before the
+program takes the first -- the icon at -8,-6 said once, also on a second
+display; moved in mid-drag, said once more; made in mid-drag; let go -- plain
+and ASan/UBSan. 0.3.157 fails it at -40,-30.

@@ -461,6 +461,7 @@ struct bc_x {
         int ntypes;
         int announced;                /* `CLIP dragout` said: s->dragout holds it */
         int ended;                    /* the desktop's dragend given: waiting for its drop or leave */
+        int32_t x, y;                 /* its last XdndPosition, the root's pixels */
         xcb_atom_t action;            /* the action given at the end (copy, move, none) */
         struct bc_source *src;        /* the reads' source: XdndSelection at its position's time */
         struct wl_event_source *timer;
@@ -2369,7 +2370,8 @@ static void subs_parent_applied(struct bc_surface *parent);
    read -- goes as FRM3 at its size, for Blit's GPU to draw at the size the
    desktop places it. An X program's icon is its own override-redirect
    window of type _NET_WM_WINDOW_TYPE_DND (GTK's, Qt's), its place from the
-   pointer where it was when the drag was announced. */
+   pointer the program's own: where the window stood at each XdndPosition,
+   from the position that message gives (xdrag_position). */
 
 #define BC_DRAGICON_MAX 256
 
@@ -8420,6 +8422,8 @@ struct bc_xwin {
     int input;                        /* WM_HINTS' input, 1 when it says nothing */
     int undecorated;                  /* _MOTIF_WM_HINTS: no decorations (it draws its own frame) */
     uint32_t pid;                     /* its client's process, 0 unknown (X-Resource) */
+    int drag_placed;                  /* a drag icon's place from the pointer is known (xdrag_position) */
+    int32_t drag_x, drag_y;
     int or_logged;                    /* an override-redirect window with no parent, noted once */
     int or_fullscreen;                /* override-redirect and covering a display or the screen (#175) */
     xcb_window_t transient_for;       /* WM_TRANSIENT_FOR, XCB_WINDOW_NONE none */
@@ -10512,6 +10516,7 @@ static void xdrag_lost(struct bc_server *s, const char *why)
     if (s->x.xdrag.announced && s->dragout.n && s->dragout.x) {
         logf_("drag out o%u (X): %s", s->dragout.n, why);
         bc_wire_line(&s->wire, "CLIP clear o%u", s->dragout.n);
+        dragicon_end(s);
         memset(&s->dragout, 0, sizeof(s->dragout));
     }
     xdrag_disarm(s);
@@ -10529,6 +10534,7 @@ static void xdrag_gone(struct bc_server *s)
 {
     if (s->x.xdrag.announced && s->dragout.n && s->dragout.x) {
         bc_wire_line(&s->wire, "CLIP clear o%u", s->dragout.n);
+        dragicon_end(s);
         memset(&s->dragout, 0, sizeof(s->dragout));
     }
     s->x.xdrag.armed = 0;                             /* its windows are gone with it */
@@ -10633,14 +10639,39 @@ static int x_dnd_type(struct bc_server *s, struct bc_xwin *w)
     return dnd;
 }
 
-/* `w`, matched to its surface, the drag's icon: placed from the pointer, and
-   asked to draw again (an Expose) so its next frame comes to the desktop. */
+/* The program's XdndPosition, <at> its root x and y. A toolkit moves its icon
+   and then says the position, for one motion, on one connection (GTK 3 and 4,
+   Qt, Chromium), so the icon's place here and now is that position's: the
+   two make its place from the pointer. Blit's own pointer does not: a
+   program on a busy machine is motions behind it. */
+#define BC_DRAGICON_STILL 2           /* pixels a toolkit's rounding may move it: not said again */
+static void xdrag_position(struct bc_server *s, uint32_t at)
+{
+    struct bc_xwin *w;
+    s->x.xdrag.x = (int32_t)(at >> 16);
+    s->x.xdrag.y = (int32_t)(at & 0xffff);
+    wl_list_for_each(w, &s->x.windows, link) {
+        if (!w->override_redirect || x_client_of(s, w->window) != x_client_of(s, s->x.xdrag.source)) continue;
+        w->drag_x = w->x - s->x.xdrag.x;
+        w->drag_y = w->y - s->x.xdrag.y;
+        w->drag_placed = 1;
+        if (s->dragout.x && s->dragout.icon && s->dragout.icon == w->surface &&
+            (abs(w->drag_x - s->dragout.ix) > BC_DRAGICON_STILL ||
+             abs(w->drag_y - s->dragout.iy) > BC_DRAGICON_STILL)) {
+            s->dragout.ix = w->drag_x;
+            s->dragout.iy = w->drag_y;
+            dragicon_say(s);
+        }
+    }
+}
+
+/* `w`, matched to its surface, the drag's icon: placed from the pointer (one
+   newer than the last position from that, until the next), and asked to
+   draw again (an Expose) so its next frame comes to the desktop. */
 static void xdrag_icon_adopt(struct bc_server *s, struct bc_xwin *w)
 {
-    struct bc_xdg *from = s->dragout.window;
-    int32_t px = from && from->xwin ? from->xwin->x + (int32_t)s->ptr_x : 0;
-    int32_t py = from && from->xwin ? from->xwin->y + (int32_t)s->ptr_y : 0;
-    dragicon_begin(s, w->surface, w->x - px, w->y - py);
+    dragicon_begin(s, w->surface, w->drag_placed ? w->drag_x : w->x - s->x.xdrag.x,
+                   w->drag_placed ? w->drag_y : w->y - s->x.xdrag.y);
     logf_("drag out o%u: X window 0x%x is its icon, at %d,%d from the pointer", s->dragout.n, (unsigned)w->window,
           s->dragout.ix, s->dragout.iy);
     xcb_clear_area(s->x.conn, 1, w->window, 0, 0, 0, 0);
@@ -10724,7 +10755,9 @@ static void xdrag_message(struct bc_server *s, const xcb_client_message_event_t 
         return;
     }
     if (ev->type == atoms[BC_ATOM_XDND_ENTER]) {
+        struct bc_xwin *w;
         int i;
+        wl_list_for_each(w, &s->x.windows, link) w->drag_placed = 0;
         s->x.xdrag.source = l[0];
         s->x.xdrag.version = l[1] >> 24;
         s->x.xdrag.ntypes = 0;
@@ -10740,6 +10773,7 @@ static void xdrag_message(struct bc_server *s, const xcb_client_message_event_t 
             for (i = 2; i < 5; ++i) if (l[i]) s->x.xdrag.types[s->x.xdrag.ntypes++] = l[i];
         }
     } else if (ev->type == atoms[BC_ATOM_XDND_POSITION] && l[0] == s->x.xdrag.source) {
+        if (!s->x.xdrag.ended) xdrag_position(s, l[2]);
         if (!s->x.xdrag.announced) xdrag_announce(s, l[4], l[3]);
         else if (s->x.xdrag.src && !s->x.xdrag.ended) s->x.xdrag.src->xtime = l[3];
         /* Undecided until the desktop's end: not accepted, positions wanted. */

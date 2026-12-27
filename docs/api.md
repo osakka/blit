@@ -3907,7 +3907,9 @@ It speaks the frame channel above as a producer, with these additions.
   drag's end or the icon's. A Wayland program's start_drag icon surface,
   moved by attach's dx/dy or offset; an X program's own override-redirect
   window of type _NET_WM_WINDOW_TYPE_DND (GTK's and Qt's), placed from the
-  pointer where it was at the announcement, and never shown as a popup.
+  pointer as the program places it (where the window stands at each
+  XdndPosition, from the position that message gives; since 0.3.158), and
+  never shown as a popup.
   Frames are at most 256 a side, scaled down with their aspect kept, here:
   shared memory and linear dmabufs read and scaled; a dmabuf within the
   bound as FRM3, no copy; a tiled dmabuf past it -- no CPU can read it --

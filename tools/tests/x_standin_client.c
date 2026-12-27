@@ -1103,6 +1103,17 @@ static int dnd_notify(const xcb_selection_notify_event_t *ev)
 static int dragout_mode, dragout_on, dragout_waiting, dragout_accepted;
 static xcb_window_t dragout_target, dragout_icon;   /* its icon: 64x48, _NET_WM_WINDOW_TYPE_DND */
 static xcb_timestamp_t dragout_time;
+/* $XSTANDIN_DRAG_ICON: `late`, the icon made at the third motion; `hot`, its
+   place from the pointer another from the third on; `lost`, XdndSelection
+   let go at the third. With it a position held back for the status is sent
+   after it, as Chromium does. */
+static int dragout_motions, dragout_held;
+static xcb_motion_notify_event_t dragout_last;
+static int dragout_case(const char *name)
+{
+    const char *is = getenv("XSTANDIN_DRAG_ICON");
+    return is != NULL && strcmp(is, name) == 0;
+}
 static xcb_atom_t xa_aware, xa_enter, xa_position, xa_status, xa_leave, xa_drop, xa_finished, xa_selection,
     xa_copy, xa_uri, xa_text;
 
@@ -1143,6 +1154,21 @@ static void dragout_send(xcb_window_t to, xcb_atom_t type, uint32_t l1, uint32_t
     xcb_flush(conn);
 }
 
+/* As GTK and Qt: an override-redirect window that follows the pointer. */
+static void dragout_icon_new(int x, int y)
+{
+    uint32_t values[3] = { screen->white_pixel, 1, XCB_EVENT_MASK_EXPOSURE };
+    xcb_atom_t dnd = atom("_NET_WM_WINDOW_TYPE_DND");
+    dragout_icon = xcb_generate_id(conn);
+    xcb_create_window(conn, XCB_COPY_FROM_PARENT, dragout_icon, screen->root, (int16_t)(x - 8),
+                      (int16_t)(y - 6), 64, 48, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
+                      XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
+    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, dragout_icon, atom("_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM, 32,
+                        1, &dnd);
+    xcb_map_window(conn, dragout_icon);
+    xcb_flush(conn);
+}
+
 static void dragout_press(const xcb_button_press_event_t *b)
 {
     xcb_grab_pointer_reply_t *g;
@@ -1155,20 +1181,8 @@ static void dragout_press(const xcb_button_press_event_t *b)
     free(g);
     dragout_on = 1;
     dragout_target = XCB_WINDOW_NONE;
-    dragout_waiting = dragout_accepted = 0;
-    {
-        /* As GTK and Qt: an override-redirect window that follows the pointer. */
-        uint32_t values[3] = { screen->white_pixel, 1, XCB_EVENT_MASK_EXPOSURE };
-        xcb_atom_t dnd = atom("_NET_WM_WINDOW_TYPE_DND");
-        dragout_icon = xcb_generate_id(conn);
-        xcb_create_window(conn, XCB_COPY_FROM_PARENT, dragout_icon, screen->root, (int16_t)(b->root_x - 8),
-                          (int16_t)(b->root_y - 6), 64, 48, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
-                          XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
-        xcb_change_property(conn, XCB_PROP_MODE_REPLACE, dragout_icon, atom("_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM, 32,
-                            1, &dnd);
-        xcb_map_window(conn, dragout_icon);
-        xcb_flush(conn);
-    }
+    dragout_waiting = dragout_accepted = dragout_motions = dragout_held = 0;
+    if (!dragout_case("late")) dragout_icon_new(b->root_x, b->root_y);
     say("dragout owner");
 }
 
@@ -1178,9 +1192,17 @@ static void dragout_motion(const xcb_motion_notify_event_t *m)
     uint32_t version = 0;
     xcb_get_property_reply_t *r;
     if (!dragout_on) return;
+    /* $XSTANDIN_DRAG_LAG_MS: a program on a busy machine, late for each motion. */
+    if (getenv("XSTANDIN_DRAG_LAG_MS")) usleep((useconds_t)atoi(getenv("XSTANDIN_DRAG_LAG_MS")) * 1000U);
     dragout_time = m->time;
+    ++dragout_motions;
+    if (dragout_case("late") && dragout_motions == 3) dragout_icon_new(m->root_x, m->root_y);
+    if (dragout_case("lost") && dragout_motions == 3)
+        xcb_set_selection_owner(conn, XCB_WINDOW_NONE, xa_selection, m->time);
     if (dragout_icon) {
-        uint32_t at[2] = { (uint32_t)(int32_t)(m->root_x - 8), (uint32_t)(int32_t)(m->root_y - 6) };
+        int hot = dragout_case("hot") && dragout_motions >= 3;
+        uint32_t at[2] = { (uint32_t)(int32_t)(m->root_x - (hot ? 20 : 8)),
+                           (uint32_t)(int32_t)(m->root_y - (hot ? 10 : 6)) };
         xcb_configure_window(conn, dragout_icon, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, at);
     }
     /* The top child of the root under the pointer, its own icon skipped (as
@@ -1222,6 +1244,10 @@ static void dragout_motion(const xcb_motion_notify_event_t *m)
     if (dragout_target && !dragout_waiting) {
         dragout_send(dragout_target, xa_position, 0, ((uint32_t)m->root_x << 16) | (uint16_t)m->root_y, m->time, xa_copy);
         dragout_waiting = 1;
+        dragout_held = 0;
+    } else {
+        dragout_held = dragout_target != XCB_WINDOW_NONE;
+        dragout_last = *m;
     }
 }
 
@@ -1252,6 +1278,12 @@ static int dragout_message(const xcb_client_message_event_t *m)
         dragout_waiting = 0;
         dragout_accepted = (m->data.data32[1] & 1) != 0;
         say("dragout status %s", dragout_accepted ? "accept" : "refuse");
+        if (dragout_on && dragout_held && getenv("XSTANDIN_DRAG_ICON")) {
+            dragout_held = 0;
+            dragout_send(dragout_target, xa_position, 0,
+                         ((uint32_t)dragout_last.root_x << 16) | (uint16_t)dragout_last.root_y, dragout_last.time, xa_copy);
+            dragout_waiting = 1;
+        }
     } else if (m->type == xa_finished) {
         say("dragout finished %u %s", (unsigned)(m->data.data32[1] & 1), m->data.data32[2] == xa_copy ? "copy" : "other");
     } else {

@@ -1537,6 +1537,109 @@ def x_dragout_part(desk, standin, env, log, work):
             client.wait()
 
 
+def x_dragicon_part(desk, standin, env, log, work):
+    """Where an X program's drag icon goes, from a program behind on its
+    motions (0.3.158; Worca's box, 2026-12-27, where the icon was one motion
+    off): every motion is queued before it takes the first. The icon is where
+    the program puts it, -8,-6 from the pointer, and said once; said again
+    when the program moves it; right in the end when made in mid-drag; and
+    gone when the program lets its drag go."""
+    said = []
+    for case, origin in (('', 0), ('', 1920), ('hot', 0), ('late', 0), ('lost', 0)):
+        name = (case or 'lag') + ('-at-%d' % origin if origin else '')
+        out_path = os.path.join(work, 'xstandin-dragicon-%s.out' % name)
+        more = {'XSTANDIN_DRAG_OUT': '1', 'XSTANDIN_DRAG_LAG_MS': '80'}
+        if case:
+            more['XSTANDIN_DRAG_ICON'] = case
+        client = cg.start([standin, 'Drag icon ' + name], dict(env, **more), open(out_path, 'w'))
+        printed = lambda: open(out_path).read()
+        route, lines = None, []
+
+        def read(seconds, done=lambda: False):
+            """The desktop's lines for <seconds>, or until done()."""
+            deadline = time.time() + seconds
+            while time.time() < deadline and not done():
+                got = desk.next(0.1)
+                if got is None:
+                    continue
+                if got[0] == 'line':
+                    lines.append(got[1])
+                else:
+                    for fd in got[2] if got[0] == 'frm3' else [got[2]]:
+                        os.close(fd)
+
+        def said_so(pattern):
+            return [m for m in (re.fullmatch(pattern, line) for line in lines) if m]
+
+        try:
+            read(20, lambda: said_so(r'WINDOW new (\d+) 0'))
+            check(said_so(r'WINDOW new (\d+) 0'), lambda: '%s: no window:\n%s' % (name, log()))
+            wid = int(said_so(r'WINDOW new (\d+) 0')[0].group(1))
+            desk.send('WINDOW size %d 400 300 activated' % wid)
+            read(10, lambda: 'XSTANDIN configure 400x300' in printed() and wid in desk.input_socks)
+            check(wid in desk.input_socks, '%s: no INPUT sock' % name)
+            if origin:                    # on a second display: off the root's origin
+                desk.send('WINDOW layout DP-1 0 0 1920 1080 0')
+                desk.send('WINDOW layout HDMI-A-1 %d 0 2560 1440 144000' % origin)
+                desk.send('WINDOW layout end')
+                desk.send('WINDOW output %d 2560 1440 144000' % wid)
+                placed = r'window %d: X window 0x[0-9a-f]+ on display HDMI-A-1 at %d,' % (wid, origin)
+                read(15, lambda: re.search(placed, log()))
+                check(re.search(placed, log()), lambda: 'the window did not go to HDMI-A-1:\n' + log())
+                read(0.5)
+            route = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            route.connect(desk.input_socks[wid])
+            frame = [0]
+
+            def send(line):
+                frame[0] += 1
+                route.sendall(('%s\nINPUT frame %d %d\n' % (line % BLIT_PICTURE, BLIT_PICTURE, frame[0])).encode())
+
+            send('INPUT ptr %d 40.00 40.00')
+            send('INPUT btn %d 272 press')
+            read(10, lambda: 'XSTANDIN dragout owner' in printed())
+            check('XSTANDIN dragout owner' in printed(), lambda: '%s: no drag:\n%s' % (name, printed()))
+            read(0.2)
+            for i in range(1, 6):         # all of them before it has taken the first
+                send('INPUT ptr %%d %d.00 %d.00' % (40 + i * 8, 40 + i * 6))
+                time.sleep(0.005)
+            read(1.5)
+            drags = said_so(r'CLIP dragout (o\d+) %d .*' % wid)
+            check(len(drags) == 1, lambda: '%s: %d drags said:\n%s\n%s' % (name, len(drags), '\n'.join(lines), log()))
+            tag = drags[0].group(1)
+            icons = said_so(r'WINDOW dragicon (\d+) %s (-?\d+) (-?\d+)' % tag)
+            places = [(int(m.group(2)), int(m.group(3))) for m in icons]
+            want = {'hot': [(-8, -6), (-20, -10)]}.get(case, [(-8, -6)])
+            if case == 'late':            # until its next position the pointer may be ahead of it
+                check(places and places[-1] == want[-1], 'the X icon made in mid-drag at %r' % places)
+            else:
+                check(places == want, '%s: the X icon at %r, not %r' % (name, places, want))
+            check(len({m.group(1) for m in icons}) == 1, '%s: the icon changed its picture' % name)
+            gone = r'WINDOW gone %s' % icons[0].group(1)
+            if case == 'lost':
+                check(said_so('CLIP clear ' + tag), '%s: the drag let go was not said' % name)
+                check(said_so(gone), 'the icon of a drag let go stays')
+            else:
+                send('INPUT btn %d 272 release')
+                desk.send('CLIP dragend %s none' % tag)
+                read(5, lambda: said_so(gone))
+                check(said_so(gone), '%s: the icon stays after the end' % name)
+            said.append('%s=%r' % (name, places))
+            desk.send('WINDOW close %d' % wid)
+            read(10, lambda: said_so(r'WINDOW gone %d' % wid))
+            check(said_so(r'WINDOW gone %d' % wid), '%s: the window stays' % name)
+            if origin:
+                desk.send('WINDOW layout DP-1 0 0 1920 1080 0')
+                desk.send('WINDOW layout end')
+        finally:
+            if route:
+                route.close()
+            if client.poll() is None:
+                client.kill()
+                client.wait()
+    return ' '.join(said)
+
+
 def x_restart_part(desk, standin, env, clip_dir, log, work, xpid):
     """Xwayland killed while an X program owns PRIMARY and the desktop
     CLIPBOARD: its offer cleared with its window, and the next Xwayland's
@@ -2262,6 +2365,7 @@ def x_part(compositor, standin, server, work, wl_standin=None):
         xpid, restart = x_restart_part(desk, standin, cenv, clip_dir, lambda: settled(log), work, xpid)
         print('XWAYLAND_GATE_DROP_OK %s' % x_drop_part(desk, standin, cenv, lambda: settled(log), work))
         print('XWAYLAND_GATE_DRAGOUT_OK %s' % x_dragout_part(desk, standin, cenv, lambda: settled(log), work))
+        print('XWAYLAND_GATE_DRAGICON_OK %s' % x_dragicon_part(desk, standin, cenv, lambda: settled(log), work))
 
         desk.send('WINDOW quit 0')
         try:
