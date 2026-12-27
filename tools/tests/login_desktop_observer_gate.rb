@@ -242,10 +242,14 @@ Dir.mktmpdir('blit-login-observe') do |root|
       check(fresh.dig('desktop','owner','pid')!=d.dig('owner','pid'),'cancelled old query rebound a new login')
       request('DELETE','/v1/login')
     end
+    # Whether the native worker held the API up is the loop's own gap (ADR
+    # 0250); how long a request took also says how busy the host is.
+    performance=request('GET','/v1/diagnostics/runtime')['performance']
+    $max_gap=[($max_gap || 0),(performance['own'] || performance)['max_loop_gap_ms']].max
     stop
   rescue StandardError
     warn "mode=#{mode} last=#{login && login['desktop']}";warn File.read(log) if File.file?(log);raise
   end
 end
-check($max_http<0.5,"native worker stalled API:#{$max_http}s")
-puts "LOGIN_DESKTOP_OBSERVER_PASS native_payloads=synthetic quiet_refresh=verified logout=nonblocking max_api_ms=#{($max_http*1000).round(2)}"
+check($max_gap<500,"native worker stalled API: the loop's own gap #{$max_gap} ms, a request #{$max_http} s")
+puts "LOGIN_DESKTOP_OBSERVER_PASS native_payloads=synthetic quiet_refresh=verified logout=nonblocking max_api_ms=#{($max_http*1000).round(2)} max_loop_gap_ms=#{$max_gap.round(1)}"

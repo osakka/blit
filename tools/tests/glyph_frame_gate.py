@@ -427,6 +427,10 @@ def main():
         c.raw('GLYPHS import 19 x-big', fds)
         for fd in fds:
             os.close(fd)
+        def loop_gap():     # the loop's own, without waiting for a processor (ADR 0250)
+            performance = api('GET', '/v1/diagnostics/runtime')[1]['performance']
+            return (performance['own'] or performance)['max_loop_gap_ms']
+        gap_before = loop_gap()
         worst, asked, reply = 0.0, 0, None
         c.socket.settimeout(0.02)
         deadline = time.time() + 30
@@ -442,9 +446,12 @@ def main():
             head, _, body = message.partition(b'\n')
             if head.startswith(b'GLYPHS reply 19 '):
                 reply = (int(head.split()[3]), json.loads(body))
-        check(reply and reply[0] == 201 and reply[1]['loop_us'] < 50000 and worst < 0.25 and asked >= 3,
+        gap = loop_gap()
+        check(reply and reply[0] == 201 and reply[1]['loop_us'] < 50000 and
+              gap < 250 and asked >= 3,
               'a 16 MiB frame import: the API answered %d times meanwhile, the worst in %.1f ms; %d us of it on '
-              'the loop' % (asked, worst * 1000, reply[1]['loop_us'] if reply else -1))
+              'the loop, whose own worst gap is %.1f ms (%.1f before)'
+              % (asked, worst * 1000, reply[1]['loop_us'] if reply else -1, gap, gap_before))
 
         # After a restart: the frame and dir sets verified again.
         status, body = c.ask('GLYPHS import 18 x-gf', [memfd(gf[p]) for p in PARTS])

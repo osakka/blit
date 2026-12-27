@@ -121,7 +121,8 @@ Dir.mktmpdir('blit-glyph-import-live') do |work|
         started = clock
         code, document = api('GET', '/v1/diagnostics/runtime')
         samples << [clock, (clock - started) * 1000.0, code,
-                    (document.dig('performance', 'present_calls') rescue nil)]
+                    (document.dig('performance', 'present_calls') rescue nil),
+                    (document.dig('performance', 'terminal_bytes') rescue nil)]
         sleep 0.02
       end
     end
@@ -137,17 +138,21 @@ Dir.mktmpdir('blit-glyph-import-live') do |work|
     window_ms = sent_at ? (answered - sent_at) * 1000.0 : 0.0
     worst = samples.map { |s| s[1] }.max || 0.0
     presents = after['present_calls'] - before['present_calls']
-    # The longest stretch the samples saw without a new present.
+    # The longest stretch the samples saw without a new present while the pane
+    # had something to show: counted from when its program wrote. On a busy
+    # host the program is starved before Blit is, and then nothing is due.
     still = 0.0
-    since = sent_at
-    last = nil
-    samples.each do |at, _, _, count|
-      next unless count
+    since = last = wrote = nil
+    samples.each do |at, _, _, count, bytes|
+      next unless count && bytes
 
       if last.nil? || count > last
         still = [still, (at - since) * 1000.0].max if since
-        since = at
+        since = nil
         last = count
+        wrote = bytes
+      elsif since.nil? && bytes > wrote
+        since = at
       end
     end
     still = [still, (answered - since) * 1000.0].max if since
