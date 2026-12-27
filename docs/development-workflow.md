@@ -368,6 +368,20 @@ shipped commit. `build-release.sh` rebuilds `build/blit/` inside the
 environment, so after it the host's binaries are built again before any
 host gate:
 
+**A release is a tag** (since 0.3.151). `packaging/VERSION` is raised in a
+commit; that commit passes `tools/run-gates-boxed.sh` and then the release
+checks, `tools/release/build-release.sh OUTDIR`, which builds and signs a pair
+that is only tested, not published. The commit is pushed, and the annotated
+tag `vX.Y.Z` on it; its message says what passed. The apt repository's builder
+builds `packaging/build`'s packages from the tag, checks them with
+`packaging/check` and publishes them. A version is out when the public
+address serves it. `releases/` has the records of releases up to 0.3.151; the
+manifest `build-release.sh` still writes is for its own checks and is not
+committed.
+
+What follows is for updating a box directly from a pair built here, which
+`update-live.sh` checks against that manifest:
+
 ```sh
 hibr=build/hibr-$(sed -n '1p' packaging/HIBR_VERSION)   # inside the checkout
 out=build/rel-X.Y.Z    # an OUTDIR of its own for each release (below)
