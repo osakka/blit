@@ -3,6 +3,7 @@
 
     snapshot-hibr-ui.py <hibr checkout> <tag>            write assets/fonts/hibr-ui-glyphs.json
     snapshot-hibr-ui.py --check <hibr checkout> [<tag>]  exit 1 when Hibr draws what it lacks
+    snapshot-hibr-ui.py --check-installed <version>      the same for the Hibr installed here
 
 Every scalar above ASCII that glyphs.hibr names -- as a literal character, a
 \\uXXXX or \\UXXXXXXXX escape, or a run of \\xHH UTF-8 bytes -- sorted. The
@@ -20,6 +21,7 @@ import subprocess
 import sys
 
 PATH = 'programs/desktop/wm/glyphs.hibr'
+INSTALLED = '/usr/share/hibr/desktop/wm/glyphs.hibr'    # the same file, as its package has it
 OUT = 'assets/fonts/hibr-ui-glyphs.json'
 SCOPE = 'Hibr wm/glyphs.hibr Unicode literals and escaped scalars; not all applications'
 ESCAPES = re.compile(r'\\U([0-9A-Fa-f]{8})|\\u([0-9A-Fa-f]{4,6})|((?:\\x[0-9A-Fa-f]{2})+)|([^\x00-\x7f])')
@@ -54,8 +56,7 @@ def newest_tag(checkout):
     return tags[0]
 
 
-def snapshot(checkout, tag):
-    source = git(checkout, 'show', '%s:%s' % (tag, PATH))
+def snapshot(source, tag):
     return {
         'version': 2,
         'scope': SCOPE,
@@ -66,14 +67,20 @@ def snapshot(checkout, tag):
 
 
 def main(argv):
-    check = argv[:1] == ['--check']
+    check = argv[:1] in (['--check'], ['--check-installed'])
+    installed = argv[:1] == ['--check-installed']
     if check:
         argv = argv[1:]
-    if not 1 <= len(argv) <= 2 or (not check and len(argv) != 2):
+    if installed and len(argv) != 1 or not 1 <= len(argv) <= 2 or (not check and len(argv) != 2):
         raise SystemExit(__doc__)
-    checkout = argv[0]
-    tag = argv[1] if len(argv) == 2 else newest_tag(checkout)
-    want = snapshot(checkout, tag)
+    if installed:
+        tag = 'v' + argv[0]
+        with open(INSTALLED, 'rb') as f:
+            want = snapshot(f.read(), tag)
+    else:
+        checkout = argv[0]
+        tag = argv[1] if len(argv) == 2 else newest_tag(checkout)
+        want = snapshot(git(checkout, 'show', '%s:%s' % (tag, PATH)), tag)
     if not check:
         with open(OUT, 'w', encoding='utf-8') as f:
             json.dump(want, f, indent=2)

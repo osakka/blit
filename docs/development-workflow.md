@@ -163,7 +163,8 @@ a function there, `suite_<name>`, listing its gates):
 
 `tools/run-gates-boxed.sh` is all of it in a sealed test box, from one command
 that starts as root (of a user namespace, if the box is one; no `sudo`, no
-network): it builds, runs `all` and `renderer-gles` as an account without
+network, no git history): with what `tools/fill-box-stock.sh` fetched beforehand
+(`BLIT_STOCK`), it builds, runs `all` and `renderer-gles` as an account without
 rights and `root` as root, and has one exit status. A gate left out for want
 of root or systemd fails it. `/` and `/tmp` must be
 root's there, or `/tmp` is replaced: Blit keeps glyphs and keys only under

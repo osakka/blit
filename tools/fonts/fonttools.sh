@@ -11,7 +11,8 @@ VERSION=4.60.1
 WHEEL=fonttools-$VERSION-py3-none-any.whl
 SHA256=906306ac7afe2156fcf0042173d6ebbb05416af70f6b370967b47f8f00103bbb
 URL=https://files.pythonhosted.org/packages/c7/93/0dd45cd283c32dea1545151d8c3637b4b8c53cdb3a625aeb2885b184d74d/$WHEEL
-DIR=$ROOT/build/deps/fonttools-$VERSION
+# BLIT_FONTTOOLS_DIR names one laid out elsewhere, or where to put it.
+DIR=${BLIT_FONTTOOLS_DIR:-$ROOT/build/deps/fonttools-$VERSION}
 if [ ! -f "$DIR/fontTools/__init__.py" ]; then
     mkdir -p "$DIR"
     tmp=$(mktemp -d)

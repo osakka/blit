@@ -11,28 +11,28 @@
 # systemd is a failure here: the box is meant to have what they need.
 #
 # Beforehand, since there is no network here: the packages in
-# tools/build-env/packages, Hibr's package, and in the checkout
-#   build/hibr-VERSION         Hibr's source at packaging/HIBR_VERSION (or BLIT_HIBR_ROOT)
-#   build/hibr-ime-VERSION     hibr-ime's at packaging/IME_VERSION
-#   build/hibr-source          a clone of Hibr with its tags, as new as there is
-#                              (or BLIT_HIBR_SOURCE): what its desktop draws now
-#   build/deps/fonttools-4.60.1    what tools/fonts/fonttools.sh fetches
-# One that is missing ends the run at the start: its gates would be skipped,
-# and a pass would be less.
+# tools/build-env/packages, Hibr's package, and what tools/fill-box-stock.sh
+# puts in a folder: BLIT_STOCK, or build/ in the checkout. It is only read.
+# What is missing ends the run at the start: its gates would be skipped, and
+# a pass would be less.
+#
+# The checkout may be a commit's files alone, without its history: the gates
+# that compare a package with its commit get one made of those files.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 . tools/tests/gate_env.sh
 [ "$(id -u)" = 0 ] || { echo "run-gates-boxed: start it as root (of the box)" >&2; exit 2; }
-BLIT_HIBR_ROOT=${BLIT_HIBR_ROOT:-$ROOT/build/hibr-$(sed -n 1p packaging/HIBR_VERSION)}
-BLIT_HIBR_SOURCE=${BLIT_HIBR_SOURCE:-$ROOT/build/hibr-source}
+stock=${BLIT_STOCK:-$ROOT/build}
+BLIT_HIBR_ROOT=${BLIT_HIBR_ROOT:-$stock/hibr-$(sed -n 1p packaging/HIBR_VERSION)}
+BLIT_IME_ROOT=${BLIT_IME_ROOT:-$stock/hibr-ime-$(sed -n 1p packaging/IME_VERSION)}
+BLIT_FONTTOOLS_DIR=${BLIT_FONTTOOLS_DIR:-$stock/deps/fonttools-4.60.1}
 missing=0
-for need in "$BLIT_HIBR_ROOT" "$ROOT/build/hibr-ime-$(sed -n 1p packaging/IME_VERSION)" \
-        "$BLIT_HIBR_SOURCE/.git" "$ROOT/build/deps/fonttools-4.60.1/fontTools"; do
-    [ -d "$need" ] || { echo "run-gates-boxed: missing: $need" >&2; missing=1; }
+for need in "$BLIT_HIBR_ROOT" "$BLIT_IME_ROOT" "$BLIT_FONTTOOLS_DIR/fontTools"; do
+    [ -d "$need" ] || { echo "run-gates-boxed: missing: $need (tools/fill-box-stock.sh)" >&2; missing=1; }
 done
 [ "$missing" = 0 ] || exit 2
-export BLIT_HIBR_ROOT BLIT_HIBR_SOURCE
+export BLIT_HIBR_ROOT BLIT_IME_ROOT BLIT_FONTTOOLS_DIR
 account=$(gate_user) || { echo "run-gates-boxed: neither nobody nor daemon has an id here" >&2; exit 2; }
 uid=$(id -u "$account") gid=$(id -g "$account")
 
@@ -49,7 +49,7 @@ trap 'rm -rf "$scratch"' EXIT
 chmod 0755 "$scratch"
 mkdir "$scratch/home" "$scratch/log"
 chown "$uid:$gid" "$scratch/home"
-chown -R "$uid:$gid" "$ROOT" "$BLIT_HIBR_SOURCE"
+chown -R "$uid:$gid" "$ROOT"
 
 as_account() {
     setpriv --reuid="$uid" --regid="$gid" --clear-groups -- env \
@@ -73,6 +73,13 @@ packaging() {
         rm -f "releases/$version.yaml"
         exit $status'
 }
+if [ ! -e .git ]; then
+    as_account git init -q .
+    as_account git add -A
+    as_account git -c user.name=box -c user.email=box@localhost -c commit.gpgsign=false \
+        commit -q -m 'The files under test, without their history'
+    echo 'run-gates-boxed: no history here; a commit was made of the files under test'
+fi
 failed=''
 part() {
     name=$1
