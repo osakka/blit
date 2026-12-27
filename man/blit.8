@@ -1,7 +1,7 @@
 .\" Blit server manual. Source of truth for what the binary reads is src/;
 .\" tools/tests/documentation_gate.rb fails if a BLIT_ name the code reads
 .\" or exports is missing here.
-.TH BLIT 8 "2026-11-23" "Blit @VERSION@" "System Administration"
+.TH BLIT 8 "2026-12-27" "Blit @VERSION@" "System Administration"
 .SH NAME
 blit, blit-server \- API-driven native KMS display and terminal server
 .SH SYNOPSIS
@@ -24,6 +24,12 @@ Blit is the display boundary for the Hibr desktop: Hibr's login manager
 and desktops run as terminal sessions inside Blit, and Hibr's Control
 Panel configures Blit through the same API as any other client.
 Blit does not need Hibr to run; any program can be started in a session.
+Graphical programs, Wayland and X11 ones, Steam among them, open as windows
+of the Hibr desktop through the separate package
+.BR blit-compositor ;
+see
+.I /usr/share/doc/blit/docs/programs-in-windows.md
+or the project's page below.
 .PP
 Frames are composed on the GPU through OpenGL ES, or on the CPU when that is
 chosen; if the GPU cannot be used, the CPU composes instead.
@@ -709,6 +715,21 @@ Refused to listen on the network without
 .PP
 The packaged unit restarts a failed server after 10 seconds, but systemd
 stops restarting it after three starts within 60 seconds.
+.SH SECURITY
+The API's token can start programs as any user, root included, and the
+packaged service listens on every network interface over plain HTTP.
+On a network that is not trusted, set
+.B BLIT_BIND_ADDRESS=127.0.0.1
+in
+.I /etc/blit/blit.env
+and restart the service: Hibr on the same machine needs no more.
+Members of the group
+.B blit
+can read the token, so give nobody that membership.
+.B BLIT_COMMAND_ALLOWLIST
+limits which programs a session may start, and
+.B BLIT_LOOK_TOKEN
+is a second key that only reads the version and the health.
 .SH FILES
 .TP
 .I /etc/blit/blit.env
@@ -802,6 +823,7 @@ sudo systemctl unset-environment BLIT_SETTINGS
 .SH SEE ALSO
 .BR blit.env (5),
 .BR blit-update-helper (8),
+.BR blit-report (8),
 .BR systemctl (1),
 .BR hibr (1)
 .PP

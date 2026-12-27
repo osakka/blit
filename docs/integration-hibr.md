@@ -191,7 +191,8 @@ by one of two paths, and Hibr picks between them on its own:
 
 - **On this machine** (first shipped in Blit 0.3.19 with Hibr 0.99.398;
   today's frame channel is version 5, which needs Hibr 0.99.482 or later,
-  the version the package's `Breaks:` names): Hibr's
+  the version the package's `Breaks:` names; version 6, since 0.3.141, adds
+  the `GLYPHS` lines for installed glyph sets): Hibr's
   console writes each frame to a sealed memfd and passes it over
   `BLIT_FRAME_SOCKET`, through hold where the desktop is held. Placement,
   layering and deletion stay Kitty escapes on the terminal, under the same

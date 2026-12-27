@@ -5,62 +5,46 @@ internal issue tracker's, not GitHub's. What already works is in
 [features](features.md); the plans and restart notes from the 0.1 and 0.2
 lines are kept in [history](history/roadmap-0.1-0.2.md).
 
-## Where we are (0.3.137, 2026-11-23)
+## Where we are (0.3.158, 2026-12-27)
 
-Blit is the display server under Hibr on the owner's machine, released
-continuously through Hibr's apt repository. SDL is gone (ADR 0184): native
-KMS is the only way Blit presents, composed on the GPU by default, or on the
-CPU.
+Blit is the display server under Hibr, released continuously through Hibr's
+apt repository. Native KMS is the only way it presents, composed on the GPU
+by default, or on the CPU. Terminals, pictures, keyboards, effects, and
+programs and games in windows are in daily use on the owner's machine.
 
-Since 0.3.74:
+Since 0.3.137:
 
-- **Programs in windows** (ADR 0228, ADR 0229): gamescope, libei and steamer
-  removed (0.3.75); cursor shapes (0.3.76); X programs through Xwayland with
-  Blit's X window manager -- milestone A (0.3.78), Steam and a game on the
-  owner's machine (0.3.79, milestone B), menus, dialogs and the X11 switch
-  (0.3.81, C), X selections (0.3.84, D); focus requests and activation
-  (0.3.86); displays as programs see them (0.3.88); text input through
-  hibr-ime (0.3.101); drag and drop both ways, Wayland and X, with drag
-  icons (0.3.114-0.3.123); `wp_viewporter` (0.3.115) and crops and scales
-  shown (0.3.124-0.3.125); Kitty placements at a pixel size (0.3.127).
-- **Keyboards** from the system's xkb, listed and switched live, with dead
-  keys and compose (ADR 0231, 0.3.91-0.3.94); Arabizi typing in terminals
-  and programs (ADR 0233, 0.3.100-0.3.109).
-- **The pointer**: shake to find it (ADR 0234, 0.3.102); a busy pointer
-  over a program that stops answering (ADR 0235, 0.3.106-0.3.113).
-- **Updates** install `blit` and `blit-compositor` together (ADR 0232,
-  0.3.97); a release is gated by one runner and recorded in a manifest
-  (0.3.125).
-- **Displays**: the start guard for a GPU or display start that hangs
-  (0.3.124-0.3.125); display mode selection, tried and kept (ADR 0236,
-  0.3.125).
-- **Glyphs**: player glyphs (ADR 0237, 0.3.126) and keys and big discs
-  (0.3.127).
+- **Glyph sets** (ADR 0245): any icon font installed as a set, for the
+  machine or for one user, over HTTP or the frame channel (0.3.139-0.3.141);
+  the emoji set by name (0.3.142); a font face per cell (ADR 0243 step 4,
+  0.3.143).
+- **Updates that look after themselves**: installing a working pair starts a
+  crash-looped Blit (0.3.144); an upgrade that never comes up is put back by
+  the update helper (0.3.147).
+- **Speed and quiet**: one cell grid (ADR 0246) and a loop that sleeps until
+  something is due (ADR 0247, 0.3.148); faster pictures on the CPU
+  (0.3.150); only changed rows copied to the screen (0.3.151).
+- **One table of routes**, held equal to the OpenAPI document, and the
+  server's source divided by subject (ADR 0248, 0.3.149).
+- **Looking without touching**: a second key for version and health only
+  (ADR 0249, 0.3.153); `blit-report`, off by default (0.3.157).
+- **Games**: clicks, pointer locks and coming back (0.3.154-0.3.156), tested
+  with the real Hibr desktop (`hibr_games_gate`).
+- **Releases by tag** (since 0.3.151), and gates that need no particular
+  host (0.3.157).
 
-Since 0.3.127:
-
-- **Text**: control strings read by character (ADR 0239, 0.3.128); Arabic
-  shaped as words in Noto Naskh Arabic (ADR 0241, 0.3.129), the one Arabic
-  path since Blit Arabic Modern was retired (ADR 0243, 0.3.131); bold that
-  keeps a cell-filling shape (ADR 0240, 0.3.129).
-- **Glyphs** (ADR 0243): one font registry (step 1, 0.3.130); Blit's icons
-  moved to U+101000, the old range still drawn (0.3.131); the Glyph
-  Protocol's support check and coverage query (step 2, 0.3.133); glyph sets
-  by set and name over HTTP (step 3's set level, 0.3.134); slider styles
-  (0.3.136) and scroll bar styles (0.3.137); Hibr's read-only Blit Glyphs
-  pane.
-- **Programs in windows**: a game's full-screen override-redirect X window
-  (#175, 0.3.129); a program scale per display, HiDPI steps 1-3 (ADR 0242,
-  #170, 0.3.130); idle inhibit (#171, 0.3.130).
-- **Security and updates**: the November 2026 security review (#112) and
-  its fixes, every finding but SR-3 and SR-9 (0.3.130-0.3.135); releases
-  signed with a Blit release key, the updater refusing anything else
-  (SR-2, 0.3.133); `update-live.sh --rollback-to` reinstalls the previous
-  release when the smoke check fails (#206, #207, 0.3.135).
+What each release before that brought is in [features](features.md) and the
+[verification ledger](verification-status.md).
 
 ## Next, in order
 
-### 1. Performance and smoothness
+### 1. The mouse in a game you come back to (#240)
+
+After leaving a game and coming back, the mouse can stay dead. First a test
+with the real desktop that shows it, then the repair, on whichever side it
+is. Before games are advertised to the public.
+
+### 2. Performance and smoothness
 
 Measured, not guessed: the same workloads (dragging windows, wallpaper,
 video, the browser, games) on the owner's machine, timed per output.
@@ -74,40 +58,35 @@ video, the browser, games) on the owner's machine, timed per output.
   shipped in 0.3.124 (`rectangle_copies`); a live solid drag is still to be
   measured.
 
-### 2. Browser image sizing (#111)
+### 3. Browser image sizing (#111)
 
 Images in the browser pane must land on the cell rectangle they were given,
 across font-size changes. Reproduce on the owner's machine first: it may
 already be fixed.
 
-### 3. Display robustness
+### 4. Display robustness
 
-- Odd cell heights (17, 19 px) lose the wallpaper (#114): reproduced live on
-  0.3.15 with three Hibr views; Hibr deletes the picture after an OK probe.
-  Passed to Hibr.
-- Shrinking the font leaves joined Hibr views in their old layout (#147).
-  Blit's gate for its side shipped in 0.3.15; the layout is Hibr's to fix.
 - A display mode tried live on the owner's display (#60): built and gated
   on the mock in 0.3.125; Hibr's containment fix is in Hibr 0.99.553.
 - Monitor hot-plug on real hardware (#100, #20): see "Waiting for hardware".
+- A Blit restarting after an update once took more than 30 s to come back, in
+  test boxes only and not reproduced (#239); the gate now records what the
+  process was doing.
 
-### 4. Text and glyphs
+### 5. Text and glyphs
 
 - Emoji sequences end to end in the terminal, not only in the raster
   (#110). `text_layout: "emoji"` already shapes them, opt-in, since 0.1.578.
 - A refined selectable font with explicit coverage (#107).
 - Glyph multiplexing (ADR 0243), what is left: the in-band `names`
-  capability (a draft, `docs/protocols/glyph-sets.md`), step 4's face
-  binding, and dropping the old icon range U+100000-U+100494.
-- Installable glyph sets (ADR 0245, proposed): sets from the hibr-apps
-  catalogue, signed by Blit's release key, in a root-owned store, imported
-  through each display's connection; the Blit Glyphs pane is its read-only
-  first phase.
+  capability (a draft, `docs/protocols/glyph-sets.md`), glyphs over several
+  cells with Kitty's text sizing (step 5, #213), and dropping the old icon
+  range U+100000-U+100494.
 
-### 5. Programs in windows (ADR 0228, ADR 0229)
+### 6. Programs in windows (ADR 0228, ADR 0229)
 
-- **Phase 2's milestone E:** Steam Big Picture full screen, and a Proton
-  game at the display's refresh (#169).
+- **Phase 2's milestone E** (#169): Steam and its games run; still to be
+  measured is a Proton game at the display's full refresh rate.
 - **Viewports from Hibr's side** (#159): Blit draws crops and scales and
   takes pixel-sized placements (0.3.127); Hibr's sub-window views follow.
 - **A dropped file Firefox takes but doesn't open** (#161).
@@ -120,35 +99,29 @@ already be fixed.
 - ADR 0229's remaining rows, each its own change: portals (#172), touch and
   tablets (#173).
 
-### 6. Housekeeping
+### 7. Housekeeping
 
 - One entry point exists (`tools/run-gates.sh`, ADR 0216); CI for it is
   still to come (#27). A GPU in the gate suite (#79): the GLES suites run on
   Mesa's software GL, a real GPU only through the opt-in
   `BLIT_GATE_LIVE_DMABUF`.
-- The QEMU fixtures cannot run as documented: Hibr staging, the kitty
-  limits expectation, the visuals probe's scanlines, and no in-repo recipe
-  for the kernel and initramfs (#166).
-- The documentation review of 2026-11-20 filed what the docs promise and
-  the code does not do under the `docs-gap` label (#163-#179).
+- `hibr-ime` is fetched from an internal host, so a public checkout cannot
+  build Blit yet (#177).
+- Joined Hibr displays keep running the old Hibr after an upgrade until they
+  are restarted (#219).
 
-### 7. Release acceptance (#112)
+### 8. Security defaults
 
-Done: reproducible packages, releases built in the Debian 13 environment
-(0.3.80), an install-and-update rehearsal with real dpkg
-(`update_pair_gate`, 0.3.97), a security review, and a rehearsed rollback
-and recovery (`rollback_recovery_gate`), both in
-[the November 2026 security review](security-review-2026-11.md); all the
-review's findings but SR-3 and SR-9 fixed in 0.3.130-0.3.135, among them
-signed releases
-(SR-2, 0.3.133); a deploy that rolls itself back when its smoke check fails
-(`update-live.sh --rollback-to`, 0.3.135). Still to do: SR-3 (membership of
-group `blit` reaches the helper's socket, the staging directory and the API
-token; since 0.3.133 it can no longer choose the package); SR-9, the API on
-the LAN over plain HTTP, stays the accepted LAN-testing exception until a
-release outside the owner's test environment; and an automatic rollback
-when an update leaves no API to roll back through (the helper keeping the
-previous pair, which needs the owner's agreement).
+Two findings of [the November 2026 security
+review](security-review-2026-11.md) are open; every other one was fixed in
+0.3.130-0.3.135.
+
+- **SR-3** (#185): membership of the group `blit` reaches the update
+  helper's socket, the staging directory and the API token.
+- **SR-9** (#191): a fresh package listens on every network interface, over
+  plain HTTP. Until that default changes, limit it to the machine itself
+  where the network is not trusted (the [README](../README.md#before-you-put-it-on-a-network)
+  says how).
 
 ## Waiting for hardware
 
@@ -161,10 +134,3 @@ These are built and tested; they need a device to confirm.
 | Touchpad tap, tap-and-drag, typing guard | the HP Chromebook | — |
 | Backlight brightness | a laptop panel | — |
 | Gamepad dead zone and inversion | a gamepad | — |
-
-## Tickets to check and close
-
-These look done or overtaken; each needs its evidence written down before
-it is closed: Hibr's login manager (#83, the login manager has shipped since
-0.1, with `BLIT_LOGIN_AUTOSTART`), and the freeze after a display layout
-change (#156, the ENOTSUP retry shipped in 0.3.110).

@@ -9,6 +9,10 @@ run an installed server. They are reproducible developer tooling:
   (ADR 0238).
 - `tools/run-gates.sh` runs the gate suites ([development
   workflow](../docs/development-workflow.md)).
+- `tools/run-gates-boxed.sh` builds everything and runs every suite in a
+  sealed box with no network, on any host; `tools/fill-box-stock.sh` fetches
+  beforehand what it needs, and `tools/box-probe.py` says in two seconds
+  whether a box can run it.
 - `tools/build-env/` is the Debian 13 podman environment releases are built
   in; `tools/release/` builds a release (`build-release.sh`), writes its
   manifest (`generate-manifest.sh`), records the gate runs

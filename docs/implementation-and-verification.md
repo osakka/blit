@@ -158,9 +158,8 @@ soak is evidence only after it passes.
 
 Every acceptance result must record:
 
-- commit ID (a release's manifest, `releases/<version>.yaml`, records the
-  source commit, the packages' checksums, the Hibr version and ABI, and
-  each suite's counts and source commit);
+- commit ID (a release's version tag names the source commit and each
+  suite's counts; `releases/<version>.yaml` did up to 0.3.151);
 - the build environment (the Debian 13 environment, `tools/build-env/`, for
   a release; for a QEMU or hardware result, the kernel, QEMU and Mesa
   versions);

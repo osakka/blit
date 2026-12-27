@@ -14,7 +14,7 @@ The following files are authoritative for their boundaries:
 | Runtime behavior | `src/` | binaries, QEMU initramfs, package payload |
 | Hibr integration boundary | `docs/integration-hibr.md`, accepted ADRs, `hibr/` adapter sources | adapter `.so`, staged Hibr fixtures |
 | Architecture and policy | `docs/adr/` | implementation choices and test names |
-| What is proven | `docs/verification-status.md`, `releases/*.yaml` | screenshots, logs, temporary captures |
+| What is proven | `docs/verification-status.md`, the version tags' messages, `releases/*.yaml` up to 0.3.151 | screenshots, logs, temporary captures |
 | Build and acceptance procedure | `tools/`, `docs/development-workflow.md` | generated build trees and test output |
 
 Documentation may explain the contract, but it must not invent a field,
@@ -87,7 +87,8 @@ git ls-remote --heads origin main
 ```
 
 Never rewrite pushed history to hide an experiment. If a release artifact is
-published, its checksum and source commit belong in `releases/<version>.yaml`.
+published, its version tag names the source commit and what passed on it; the
+apt repository's signed index holds the checksums.
 
 ## Claim vocabulary
 

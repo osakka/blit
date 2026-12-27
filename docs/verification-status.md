@@ -9,6 +9,39 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-27: 0.3.148 to 0.3.158, written up together
+
+These eleven releases had no entry of their own when they shipped; this one
+was written on 2026-12-27 from their commits, manifests and version tags.
+Counts are passed/skipped, none failed unless said. From 0.3.151 on, the
+version tag's message holds the results (`git show vX.Y.Z`).
+
+| Release | What it brought | Suites | At |
+| --- | --- | --- | --- |
+| 0.3.148 | One cell grid, rows through a table (ADR 0246): 2.2 MB of text in 0.7 s, not 12.1; the loop sleeps until something is due (ADR 0247): 98 to 4 wake-ups a second idle | all 226/11, renderer 98/1, renderer-gles 72/0 | 4ec34295 |
+| 0.3.149 | One table of routes held equal to the OpenAPI document (#227); a path is matched whole; the server's source divided by subject (ADR 0248) | all 228/11, renderer 98/1, renderer-gles 72/0 | 31e92b72 |
+| 0.3.150 | Scaled and see-through pictures faster (#234); Arabic words joined again for every view (#237); no cursor left behind (#238); redraw counted (#233) | all 234/7, renderer-gles 73/0 | 9a2bbfe6 |
+| 0.3.151 | The CPU compositor copies only the rows drawn since (#235) | all 235/7, renderer-gles 73/0 | d5b7c691 |
+| 0.3.152 | `blit` depends on adduser, so it installs on a minimal Debian; `packaging/build` and `packaging/check` | all 236/7, renderer-gles 73/0 | ebaf42e3 |
+| 0.3.153 | A second key that can only look (ADR 0249) | all 237/7, renderer-gles 74/0 | 983232b1 |
+| 0.3.154 | A click is a program's only on its picture; a game's window, lock and full screen asked again | all 237/7, renderer-gles 74/0 | 4a560b72 |
+| 0.3.155 | Back in a game, the hand moves its pointer again | all 230/15, root 9, renderer-gles 74 on its second run (cursor_trail_gate failed once, then 22 of 22 alone) | ba6ff8df |
+| 0.3.156 | The pointer is where the game left it | all 233/12 and one failed (diagnostic_auth_gate, one second too short; repaired in 5a4d118e and passed there), renderer-gles 74, root 9, packaging 3 | 0c4f2a47 |
+| 0.3.157 | `blit-report`, off by default; Blit's own time (ADR 0250) | all 234/12, renderer-gles 74, root 9, packaging 3 | f5971b08 |
+| 0.3.158 | An X program's drag icon stays where the program puts it (ADR 0229); the hui mark without its stub | all 234/12, renderer-gles 74, root 9, packaging 3 | c848a10b |
+
+- **Where the gates run:** since 0.3.157 in a box, on any host
+  (`tools/run-gates-boxed.sh`); systemd and the console's kernel are brought
+  along in QEMU.
+- **A full host shows what a quiet one hides:** f5971b08 in a box given a
+  third of the processor it was promised failed five gates, none of them for
+  a fault of Blit's; with two processors of its own, one, and that one was
+  0.3.158's fault: an X program behind on its motions had its drag icon off
+  the pointer for the whole drag.
+- **What is not proved:** games at the display's full refresh rate (#169).
+  On 2026-12-27 the owner reported the mouse dead on coming back to a game
+  (#240, open); which release was running then is not confirmed.
+
 ## 2026-12-05: 0.3.147 the update helper puts back an upgrade that never came up
 
 - **Rollback without a root shell (Gitea #205):** the update helper keeps

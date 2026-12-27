@@ -4,7 +4,8 @@ Blit is an API-driven display server for text: it drives monitors directly
 through Linux DRM/KMS, composes frames on the GPU (OpenGL ES), or on the CPU
 when chosen or when there is no usable GPU, and presents terminal sessions
 with images, emoji, icons and effects. Hibr's desktop runs on it; so can any
-other program.
+other program. Graphical programs, games among them, open in that desktop's
+windows through `blit-compositor`.
 
 Public repository: [github.com/osakka/blit](https://github.com/osakka/blit).
 Issue numbers in these documents (#111) are the internal tracker's, not
@@ -15,7 +16,7 @@ GitHub's.
 | You are… | Read, in order |
 | --- | --- |
 | **Trying Blit out** | the [README](../README.md), [features](features.md), `man blit` ([source](../man/blit.8)) |
-| **Running programs in windows** | [programs in windows](programs-in-windows.md): what to expect, what is not there yet |
+| **Running programs or games in windows** | [programs in windows](programs-in-windows.md): what to expect, what is not there yet |
 | **Running it** | `man blit`, `man blit.env` ([source](../man/blit.env.5)), the [operator runbook](api.md#operator-runbook-prove-the-server-before-touching-a-desktop), [diagnostic capture](diagnostic-capture.md) |
 | **Writing a client** | the [API guide](api.md), the [OpenAPI document](../openapi/blit-0.1.yaml), [API principles](spec/api-principles.md) |
 | **Writing a terminal program** | the [terminal reference](terminal.md), the [font and glyph reference](font-reference.md) |
@@ -120,6 +121,6 @@ A change to the API updates the OpenAPI document, the API guide, the
 relevant ADR and a gate in the same commit. A new feature gets a row in
 [features](features.md); a new environment variable gets an entry in
 [`blit(8)`](../man/blit.8) (the gate enforces it). Every release adds a
-ledger entry with what it proved, and a `releases/<version>.yaml` manifest
-with the package checksums and the suites' results
-(`tools/release/generate-manifest.sh`, `tools/release/record-gates.sh`).
+ledger entry with what it proved; its suites' results stand in the message
+of its version tag (`git show vX.Y.Z`), and up to 0.3.151 also in
+`releases/<version>.yaml`.

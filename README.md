@@ -1,20 +1,21 @@
 # Blit
 
 **A display server for text.** Blit drives your monitors directly through
-the Linux kernel, with no X11 or Wayland, and fills them with fast,
-good-looking terminals: truecolour, colour emoji, Nerd Font and icon
-glyphs, Kitty and Sixel images, CRT effects. Everything is controlled
+the Linux kernel, with no X11 or Wayland underneath, and fills them with
+fast, good-looking terminals: truecolour, colour emoji, icons, pictures and
+film. It draws with your GPU, and when there is none it can use, the CPU
+takes over by itself. What is on the screen can be read and controlled
 through an HTTP and WebSocket API.
 
 Blit is the display under the [Hibr](https://github.com/osakka/hibr) text
 desktop, but it does not need Hibr: any program can run in a Blit session.
-Graphical programs -- Wayland ones (Firefox, GTK, Qt, Vulkan) and X11 ones
-through Xwayland (Steam, xterm) -- open in Hibr windows through
-`blit-compositor`, Blit's own Wayland compositor and X window manager,
-which turns each window into a picture Blit shows and gives it Blit's
-keyboard, pointer, input methods, Hibr's clipboard and drag and drop, at
-a program scale per display for HiDPI
-(ADR 0228, ADR 0229, ADR 0242; [programs in windows](docs/programs-in-windows.md)).
+
+**Ordinary programs run beside your shell.** With Hibr and the companion
+package `blit-compositor`, Firefox, GTK and Qt applications, Vulkan programs
+and X11 ones open in windows of the text desktop, with one clipboard, drag
+and drop, and your keyboard layout everywhere. **So does Steam:** play in a
+window beside your terminal, or full screen. What works and what is still
+open is in [programs in windows](docs/programs-in-windows.md).
 
 Current release: see [`packaging/VERSION`](packaging/VERSION).
 Repository: [github.com/osakka/blit](https://github.com/osakka/blit).
@@ -23,18 +24,24 @@ Repository: [github.com/osakka/blit](https://github.com/osakka/blit).
 
 - **Monitors:** several at once, each at its own refresh rate, each split
   into a grid of up to 8×8 panes. Monitors can be plugged in while running.
-- **Fast:** frames are composed on the GPU (OpenGL ES), and only what
-  changed is redrawn. Choose the CPU in the Control Panel if you prefer;
-  if the GPU can't be used, the CPU takes over by itself.
+- **Fast, and quiet when idle:** frames are composed on the GPU (OpenGL
+  ES) and only what changed is redrawn; with nothing to do, Blit sleeps.
+  Choose the CPU in the Control Panel if you prefer; if the GPU can't be
+  used, the CPU takes over by itself and Blit says why.
 - **Terminals:** xterm-compatible with the Kitty keyboard protocol, mouse
   reporting, bracketed paste, synchronized output, hyperlinks and pointer
   lock for games. See the [terminal reference](docs/terminal.md).
 - **Images:** the Kitty graphics protocol (including in-place edits) and
-  Sixel. Hibr's wallpaper and video play through it.
+  Sixel. Programs on the same machine can hand over whole frames, from
+  memory or straight from the GPU. Hibr's wallpaper and video use both.
+- **Programs in windows** (`blit-compositor`): Wayland and X11 programs as
+  windows of the Hibr desktop, games with pointer lock and full screen,
+  several monitors, a program scale per display for HiDPI.
 - **Fonts:** Hack, JetBrains Mono NL, Fira Code, IBM Plex Mono, IBM 3270,
   Spleen (pixel-exact at each of its five masters' sizes and their
   multiples) and Terminus, any size from 8 to 64 pixels, changed live. Drop
-  in your own monospaced font. Under every font sits one glyph stack: Nerd
+  in your own monospaced font, or install an icon font as a glyph set.
+  Under every font sits one glyph stack: Nerd
   Fonts, colour emoji, Arabic shaped as words, Unifont, and Blit's own
   colour icons and drawn shapes (window chrome, controls, player glyphs,
   sliders, scroll bars). Programs can look a glyph up by set and name
@@ -53,9 +60,11 @@ Repository: [github.com/osakka/blit](https://github.com/osakka/blit).
   tint, brightness and contrast, burn-in and a CRT mask, per pane, also
   on zoomed displays.
 - **Sound and power:** sound cards' volume and mixer, backlight brightness.
-- **Safe to run:** a bearer token on every request, an allow-list of
-  commands, an unprivileged mode, updates only of a signed release, through
-  a separate checked helper, and Ctrl+Alt+Backspace to stop it.
+- **Security:** a bearer token on every request, made at install; a second
+  key that can only look (version and health); an optional allow-list of
+  commands and an unprivileged mode; updates through the API only of a
+  signed release, by a separate checked helper; Ctrl+Alt+Backspace to stop
+  it. Read [the note below](#before-you-put-it-on-a-network) first.
 
 The full list, with when each arrived and how it has been proved, is in
 [features](docs/features.md).
@@ -86,6 +95,17 @@ restart blit` (ADR 0205). For programs in windows,
 `sudo apt install blit-compositor`; Hibr starts it with the desktop (Control
 Panel > Windows > Programs in Windows), and a terminal opened after that
 has `WAYLAND_DISPLAY`.
+
+### Before you put it on a network
+
+The package's API listens on every network interface, over plain HTTP, and
+its token can start programs as any user, root included. On a network you do
+not trust, limit it to the machine itself: set
+`BLIT_BIND_ADDRESS=127.0.0.1` in `/etc/blit/blit.env`, then
+`sudo systemctl restart blit`. Hibr on the same machine needs no more. Also
+give nobody membership of the group `blit`: it can read the token. Both are
+known and open ([security review](docs/security-review-2026-11.md), SR-3 and
+SR-9).
 
 ## First steps
 
@@ -135,6 +155,7 @@ has its own.
 | Write a client | [API guide](docs/api.md), then the [OpenAPI document](openapi/blit-0.1.yaml) |
 | Know which escape sequences work | [Terminal reference](docs/terminal.md) |
 | Use glyphs and icons from an application | [Font and glyph reference](docs/font-reference.md) |
+| Run Firefox, Steam and other programs in windows | [Programs in windows](docs/programs-in-windows.md) |
 | Integrate a desktop | [Hibr integration](docs/integration-hibr.md) |
 | Understand how it is built | [Architecture](docs/architecture.md), [decision records](docs/adr/README.md) |
 | Contribute | [Development workflow](docs/development-workflow.md), [engineering constitution](docs/engineering-constitution.md) |
@@ -167,11 +188,14 @@ BLIT_HIBR_ROOT=build/hibr-$(cat packaging/HIBR_VERSION) \
   packaging/build-deb.sh build/pkg                      # the .debs
 ```
 
-Releases are built by `tools/release/build-release.sh OUTDIR` in the
-Debian 13 build environment (`tools/build-env/`) and signed with the Blit
-release key, whose public half every package carries
+A release is a version tag on a commit that passed every suite: the apt
+repository's builder makes the packages from it and signs the repository. A
+pair for updating a host through the API is built by
+`tools/release/build-release.sh OUTDIR` in the Debian 13 build environment
+(`tools/build-env/`) and signed with the Blit release key, whose public half
+every package carries
 ([`packaging/release-keys`](packaging/release-keys/README.md)); a host
-installs an update through the API only when that signature verifies.
+installs such an update only when that signature verifies.
 
 The package build makes two packages: `blit` and `blit-compositor` (programs
 in windows, ADR 0228), which `blit` suggests. Suites and their

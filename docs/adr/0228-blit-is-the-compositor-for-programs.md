@@ -5,8 +5,9 @@
   (a game's full-screen window) is shown as a window of its own asking for
   full screen, not as a popup (Gitea #175).
 - Note: Phases 0 and 1 and phase 2's milestones A-D shipped in 0.3.71-0.3.84; the owner ran Steam and a game on 0.3.79.
-- Note: Not built: phase 2's milestone E (Steam Big Picture full screen,
-  a Proton game at the display's refresh; Gitea #169), phase 3 (a
+- Note: Steam and its games are in daily use (2026-12-27); of phase 2's
+  milestone E, a Proton game measured at the display's refresh is still
+  open (Gitea #169). Not built: phase 3 (a
   full-screen window scanned out directly; #174) and the colour scheme
   planned with phase 2 (`WINDOW scheme` and the Settings portal: neither
   is in blit-compositor; tracked with the portals, #172). The

@@ -1,7 +1,7 @@
 # Programs in windows
 
 What to expect when you run a graphical program -- Firefox, a GTK or Qt
-application, a Vulkan demo -- on the Hibr desktop. It opens as a Hibr
+application, Steam and its games -- on the Hibr desktop. It opens as a Hibr
 window through `blit-compositor`, Blit's own Wayland compositor
 ([ADR 0228](adr/0228-blit-is-the-compositor-for-programs.md)). Who owns
 what between the program, the desktop and Blit is
@@ -12,7 +12,7 @@ promise: if what you see differs from it, that is a bug.
 ## Before you start
 
 - **Install** `blit-compositor` (`sudo apt install blit-compositor`; Hibr
-  suggests it). Hibr starts it with the desktop when **Control Panel >
+  suggests it), and `xwayland` for X11 programs and Steam. Hibr starts it with the desktop when **Control Panel >
   Windows > Programs in Windows** is on.
 - **Use a terminal opened after that.** Hibr gives every terminal it opens
   from then on `WAYLAND_DISPLAY` (`blit-0`), and `DISPLAY` (`:0` or the
@@ -30,6 +30,32 @@ promise: if what you see differs from it, that is a bug.
 - The terminal stays the program's parent, as for any command: its warnings
   print there, Ctrl-C ends it, and closing the terminal ends the program.
   Run it as `firefox &` (or from Hibr's menus) to keep the terminal free.
+
+## Steam and games
+
+Start Steam as you would anywhere: type `steam` in a terminal, or open it
+from Hibr's menus. It runs under Xwayland (next section), with its own title
+bar, and its games open as windows of the desktop.
+
+- **In a window or full screen.** A game's window is a Hibr window: move it,
+  put your shell beside it. A game that asks for full screen gets the
+  display Hibr chooses (**Control Panel > Displays > Full Screen On**) at
+  that display's size; one that draws full screen past the window manager
+  shows too (0.3.129).
+- **The mouse.** A game that looks around with the mouse locks the pointer
+  after a click in it, and gets the raw movement. Hibr's release key gives
+  the pointer back. When the game lets go by itself, for its menu say, the
+  pointer is where the game left it (0.3.156).
+- **Leaving and coming back.** A minimized game is told that it is hidden,
+  and can ask for the pointer and for full screen again when it is back
+  (0.3.154, 0.3.155). One fault is open: the mouse can stay dead in a game
+  after you leave it and come back (Gitea #240).
+- **The keyboard** goes to the window you focused: Steam cannot take it away
+  from your game, only ask the desktop for it.
+- **Frames** go from the game to Blit without a copy when the GPU allows it.
+  Whether a game holds the display's full refresh rate has not been measured
+  yet (Gitea #169), and a full-screen game is still composed like any window
+  (#174).
 
 ## X11 programs
 
@@ -56,8 +82,7 @@ says so, and Hibr's frame stays off, as for Firefox.
   expects: choose with a click or the keys, and a click elsewhere in the
   program's windows closes the menu. Switching to another window takes
   the focus from the program, which is how X programs that close their
-  menus on losing the focus are told (which programs do is still to be
-  checked on real hardware, Steam first). A click on the desktop or in a
+  menus on losing the focus are told. A click on the desktop or in a
   Wayland program does not reach X, so a program that waits for a click
   of its own keeps its menu open until you come back to it.
 - **Dialogs** belong to their window, as a Wayland program's do, and a
@@ -151,11 +176,14 @@ says so, and Hibr's frame stays off, as for Firefox.
 - **Programs' menus in Hibr's bar** (the global menu): Blit's side is in
   0.3.77, Hibr's to follow. Qt and KDE programs, and GTK 3 ones with the
   appmenu module, get it; Firefox and GTK 4 programs keep their own menus.
-- **HiDPI output scale** (outputs tell programs scale 1; no fractional
-  scale, #170), **idle inhibit** (#171), **portals** (#172), and **touch
-  and tablets** (#173) are
+- **HiDPI, the rest of it** (#170): Wayland programs follow a display's
+  program scale, whole and fractional, since 0.3.130; X programs are still
+  told scale 1.
+- **Portals** (#172; a program cannot ask whether the desktop is light or
+  dark) and **touch and tablets** (#173) are
   [ADR 0229](adr/0229-programs-and-the-desktop-one-owner-per-concern.md)'s
   later rows.
+- **A file dropped on Firefox** is taken, but does not open (#161).
 
 ## When something is wrong
 
