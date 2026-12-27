@@ -43,7 +43,11 @@ def await(message)
 end
 def native_process_tree(pid)
   ticks=File.read("/proc/#{pid}/stat").split(') ',2).last.split[19]
-  children=File.read("/proc/#{pid}/task/#{pid}/children").split.map(&:to_i)
+  # By each process's parent: /proc/PID/task/PID/children is not in every kernel.
+  children=Dir['/proc/[0-9]*/stat'].filter_map do |stat|
+    child,rest=(File.read(stat).split(') ',2) rescue next)
+    child.to_i if rest && rest.split[1].to_i==pid
+  end
   [[pid,ticks]] + children.flat_map { |child| native_process_tree(child) }
 rescue Errno::ENOENT,Errno::ESRCH
   []
