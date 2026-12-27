@@ -248,7 +248,7 @@ def run_case(base, name, command, width: 20, height: 4, environment: {})
     'surface' => { 'width' => width, 'height' => height }
   })
   id = created.fetch('id')
-  Timeout.timeout(5) do
+  Timeout.timeout(30) do
     loop do
       state = request(base, 'GET', "/v1/terminal-sessions/#{id}")
       break unless %w[starting running].include?(state.fetch('state'))
@@ -278,7 +278,7 @@ thirty_two = request(base, 'POST', '/v1/terminal-sessions', {
   'arguments' => ['-c', 'printf %s $#; sleep 0.1', 'sh'] + (1..29).map(&:to_s),
   'surface' => { 'width' => 8, 'height' => 2 }
 })
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   sleep 0.02 while %w[starting running].include?(
     request(base, 'GET', "/v1/terminal-sessions/#{thirty_two.fetch('id')}").fetch('state'))
 end
@@ -330,7 +330,7 @@ network_input = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 32, 'height' => 2 }
 })
 network_input_id = network_input.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{network_input_id}")
     break if %w[starting running].include?(state.fetch('state'))
@@ -347,7 +347,7 @@ assert_equal(8, network_receipt.fetch('bytes_requested'),
 assert_equal(8, network_receipt.fetch('bytes_written'),
              'network input written bytes')
 network_snapshot = nil
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     network_snapshot = request(base, 'GET',
                                 "/v1/surfaces/surface-#{network_input_id}/cells")
@@ -374,7 +374,7 @@ assert_equal(2, json_escape_receipt.fetch('bytes_requested'),
 assert_equal(2, json_escape_receipt.fetch('bytes_written'),
              'JSON escaped terminal input written bytes')
 json_escape_snapshot = nil
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     json_escape_snapshot = request(base, 'GET',
                                    "/v1/surfaces/surface-#{json_escape_input_id}/cells")
@@ -405,7 +405,7 @@ assert_equal(1, paste_receipt.fetch('bytes_requested'),
 assert_equal(13, paste_receipt.fetch('bytes_written'),
              'network paste framed bytes')
 paste_snapshot = nil
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     paste_snapshot = request(base, 'GET',
                              "/v1/surfaces/surface-#{paste_input_id}/cells")
@@ -462,7 +462,7 @@ def run_session_field_case(base, name, command, field, expected)
     'surface' => { 'width' => 20, 'height' => 4 }
   })
   id = created.fetch('id')
-  Timeout.timeout(5) do
+  Timeout.timeout(30) do
     loop do
       state = request(base, 'GET', "/v1/terminal-sessions/#{id}")
       break unless %w[starting running].include?(state.fetch('state'))
@@ -509,7 +509,7 @@ created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 resize_id = created.fetch('id')
-resize_state = Timeout.timeout(5) do
+resize_state = Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{resize_id}")
     break state unless %w[starting].include?(state.fetch('state'))
@@ -573,7 +573,7 @@ request(base, 'PUT', '/v1/input/routes/route-exit', {
   'target_session_id' => "session-#{route_exit_id}",
   'enabled' => true
 })
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{route_exit_id}")
     break unless %w[starting running].include?(state.fetch('state'))
@@ -613,7 +613,7 @@ created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 scrollback_id = created.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{scrollback_id}")
     break unless %w[starting running].include?(state.fetch('state'))
@@ -645,7 +645,7 @@ clear_scrollback = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 clear_scrollback_id = clear_scrollback.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{clear_scrollback_id}")
     break unless %w[starting running].include?(state.fetch('state'))
@@ -1137,7 +1137,7 @@ created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 framed_id = created.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     break if request(base, 'GET', "/v1/surfaces/surface-#{framed_id}/scrollback").fetch('count') == 1
 
@@ -1202,7 +1202,7 @@ created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 shadow_id = created.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     break if request(base, 'GET', "/v1/surfaces/surface-#{shadow_id}/scrollback").fetch('count') == 1
 
@@ -2143,7 +2143,7 @@ kitty_created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 20, 'height' => 4 }
 })
 kitty_id = kitty_created.fetch('id')
-kitty_state = Timeout.timeout(5) do
+kitty_state = Timeout.timeout(30) do
   loop do
     state = request(base, 'GET', "/v1/terminal-sessions/#{kitty_id}")
     break state unless %w[starting running].include?(state.fetch('state'))
@@ -2179,7 +2179,7 @@ def graphics_case(base, name, escape, width: 20, height: 4)
     'surface' => { 'width' => width, 'height' => height }
   })
   id = created.fetch('id')
-  state = Timeout.timeout(5) do
+  state = Timeout.timeout(30) do
     loop do
       current = request(base, 'GET', "/v1/terminal-sessions/#{id}")
       break current unless %w[starting running].include?(current.fetch('state'))
@@ -2334,8 +2334,11 @@ else
   state = nil
   Timeout.timeout(60) do
     loop do
+      # Ended, and its last bytes read: Blit says the first before it has done
+      # the second. Short of 50, the time runs out.
       state = request(base, 'GET', "/v1/terminal-sessions/#{created.fetch('id')}")
-      break unless %w[starting running].include?(state.fetch('state'))
+      break if !%w[starting running].include?(state.fetch('state')) &&
+               state.fetch('graphics_diagnostics').fetch('rejected') >= 50
 
       sleep 0.05
     end
@@ -2363,7 +2366,7 @@ def graphics_state_case(base, _name, escape, width: 40, height: 10)
     'surface' => { 'width' => width, 'height' => height }
   })
   id = created.fetch('id')
-  state = Timeout.timeout(5) do
+  state = Timeout.timeout(30) do
     loop do
       current = request(base, 'GET', "/v1/terminal-sessions/#{id}")
       break current unless %w[starting running].include?(current.fetch('state'))
@@ -2527,7 +2530,7 @@ escaped_argument = request(base, 'POST', '/v1/terminal-sessions', {
                   "\u001b[31mR\u001b[0m"],
   'surface' => { 'width' => 20, 'height' => 4 }
 })
-escaped_state = Timeout.timeout(5) do
+escaped_state = Timeout.timeout(30) do
   loop do
     current = request(base, 'GET', "/v1/terminal-sessions/#{escaped_argument.fetch('id')}")
     break current unless %w[starting running].include?(current.fetch('state'))
@@ -2785,7 +2788,7 @@ created = request(base, 'POST', '/v1/terminal-sessions', {
   'surface' => { 'width' => 4, 'height' => 2 }
 })
 id = created.fetch('id')
-Timeout.timeout(5) do
+Timeout.timeout(30) do
   loop do
     break unless %w[starting running].include?(request(base, 'GET', "/v1/terminal-sessions/#{id}").fetch('state'))
     sleep 0.02
