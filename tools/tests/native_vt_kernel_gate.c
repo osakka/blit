@@ -98,7 +98,7 @@ static void token(int fd, char expected)
 {
     struct pollfd poller = { .fd = fd, .events = POLLIN };
     char got;
-    CHECK(poll(&poller, 1, 2000) == 1);
+    CHECK(poll(&poller, 1, 20000) == 1);
     CHECK(read(fd, &got, 1) == 1 && got == expected);
 }
 static pid_t owner(int channel[2])
@@ -154,7 +154,7 @@ static pid_t owner(int channel[2])
     {
         struct pollfd poller = {.fd = channel[0], .events = POLLIN};
         char path[32];
-        CHECK(poll(&poller, 1, 2000) == 1 && read(channel[0], &owner_number, 1) == 1);
+        CHECK(poll(&poller, 1, 20000) == 1 && read(channel[0], &owner_number, 1) == 1);
         CHECK(owner_number != 1 && owner_number > 0 && owner_number <= 63);
         snprintf(path, sizeof(path), "/dev/tty%u", owner_number);
         tty = open(path, O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
@@ -166,7 +166,9 @@ static void modes_restored(void)
 {
     int keyboard_mode = -1, display_mode = -1, tries;
     struct vt_mode mode;
-    for (tries = 0; tries < 100; ++tries) {
+    /* That the watchdog restores them, not how soon: this is a guest without
+       KVM, on a host that may be busy, and one second was too little once. */
+    for (tries = 0; tries < 2000; ++tries) {
         CHECK(ioctl(tty, KDGKBMODE, &keyboard_mode) == 0);
         CHECK(ioctl(tty, KDGETMODE, &display_mode) == 0);
         CHECK(ioctl(tty, VT_GETMODE, &mode) == 0);
