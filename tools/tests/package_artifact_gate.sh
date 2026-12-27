@@ -97,6 +97,19 @@ manifest_hash_matches hibr_adapter_sha256 \
     "$stage/usr/lib/blit/hibr/console-blit.so"
 
 test -x "$stage/usr/lib/blit/bin/blit-server"
+# blit-report is there and off: no unit of its own, and no maintainer script
+# that switches it on; removing the package switches it off.
+cmp "$root/packaging/blit-report" "$stage/usr/bin/blit-report"
+test "$(stat -c %a "$stage/usr/bin/blit-report")" = 755
+test -z "$(find "$stage" -name 'blit-report*.service' -o -name 'blit-report*.timer')"
+scripts=$(mktemp -d "$stage/scripts.XXXXXX")
+dpkg-deb -e "$package" "$scripts"
+if grep -hE 'blit-report +(on|send)' "$scripts"/p*; then
+    echo "PACKAGE_ARTIFACT_FAIL a maintainer script switches blit-report on" >&2
+    exit 1
+fi
+grep -q 'blit-report off' "$scripts/prerm"
+rm -rf "$scripts"
 test -f "$stage/usr/lib/blit/hibr/console-blit.so"
 elf_hardened "$stage/usr/lib/blit/bin/blit-server" program
 elf_hardened "$stage/usr/lib/blit/bin/blit-update-helper" program
@@ -419,7 +432,7 @@ if [ -f "$compositor_package" ]; then
 fi
 # The manual pages are the repository's, with the package's version in
 # their title line.
-for page in blit.8 blit.env.5 blit-update-helper.8; do
+for page in blit.8 blit.env.5 blit-update-helper.8 blit-report.8; do
     installed="$stage/usr/share/man/man${page##*.}/$page.gz"
     cmp -s <(git -C "$root" show "$documentation_commit:man/$page" | sed "s/@VERSION@/$release/") \
         <(gzip -dc "$installed" 2>/dev/null) || {

@@ -28,7 +28,7 @@ stale = documented.select { |n| n.start_with?('BLIT_') } - names
 raise "man/blit.8 documents names the code no longer has: #{stale.join(' ')}" unless stale.empty?
 
 pages = Dir['man/*.[1-9]'].sort
-raise 'manual pages missing' unless pages.map { |p| File.basename(p) } == %w[blit-update-helper.8 blit.8 blit.env.5]
+raise 'manual pages missing' unless pages.map { |p| File.basename(p) } == %w[blit-report.8 blit-update-helper.8 blit.8 blit.env.5]
 pages.each do |page|
   raise "#{page}: no @VERSION@ in its title line" unless File.read(page)[/^\.TH .*"Blit @VERSION@"/]
   out = IO.popen(['groff', '-man', '-ww', '-z', page], err: %i[child out], &:read)

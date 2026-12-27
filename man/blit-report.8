@@ -1,0 +1,70 @@
+.TH BLIT-REPORT 8 "2026-12-27" "Blit @VERSION@" "System Administration"
+.SH NAME
+blit-report \- tell a metrics store, once a minute, that Blit runs
+.SH SYNOPSIS
+.B blit-report show
+.br
+.B blit-report on
+.I URL
+.br
+.B blit-report off
+.SH DESCRIPTION
+Off unless switched on: installing or updating Blit does not switch it on.
+Switched on, a systemd timer sends a short report to
+.I URL
+every minute.
+Nothing on this machine is opened for it.
+.PP
+The report is Blit's version, how long it has run, the number of monitors and
+the size of each, whether Blit calls itself healthy, and the time.
+It has no window, session, program or user in it, nothing from a screen, and
+no address.
+.SH COMMANDS
+.TP
+.B show
+Print what would be sent now, and send it nowhere.
+.TP
+.BI on " URL"
+Send it to
+.IR URL ,
+a Prometheus text import such as
+.IR http://HOST:8428/api/v1/import/prometheus .
+It first asks whether the name is known here and the store answers, and
+changes nothing when not.
+It then makes a key that opens only
+.B "GET /v1/version"
+and
+.B "GET /v1/health"
+(BLIT_LOOK_TOKEN,
+.BR blit.env (5)),
+which works from Blit's next start.
+It does not restart Blit, and nothing is sent before.
+.TP
+.B off
+Stop, and take away everything
+.B on
+made: the timer, its service, the key and its two lines in the settings.
+Removing the package does the same.
+.PP
+.B on
+and
+.B off
+are root's.
+.SH FILES
+.TP
+.I /etc/blit/report.key
+The key, readable by root; systemd gives it to the service, which runs as a
+user of its own without rights.
+.TP
+.IR /etc/systemd/system/blit-report.service ", " /etc/systemd/system/blit-report.timer
+Made by
+.BR on .
+.SH NOTES
+It needs python3.
+A report is up to a minute old, and silence means that the machine or Blit is
+off, or that the store was not reached.
+The store cannot tell who sent a report: it is a hint, not a proof.
+.SH SEE ALSO
+.BR blit (8),
+.BR blit.env (5),
+.BR systemd.timer (5)

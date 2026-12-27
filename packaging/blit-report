@@ -1,0 +1,256 @@
+#!/usr/bin/python3 -I
+"""blit-report: this machine tells a metrics store, once a minute, that Blit
+runs. Off unless switched on.
+
+  blit-report show            what would be sent now, sent nowhere
+  blit-report on URL          send it to URL every minute (root)
+  blit-report off             stop, and take away everything `on` made (root)
+
+URL is a Prometheus text import, such as http://HOST:8428/api/v1/import/prometheus.
+
+It sends Blit's version, how long it has run, how many monitors and their
+sizes, whether Blit calls itself healthy, and the time. Nothing else: no
+window, session, program or user, nothing from a screen, no address, and no
+answer of Blit's as it is; each field is picked out below.
+
+`on` makes a key that opens only GET /v1/version and GET /v1/health (ADR
+0249), readable by root alone, and a systemd timer whose service runs as a
+user of its own with no rights. The key works from Blit's next start; `on`
+does not restart Blit, and nothing is sent before.
+"""
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ENVIRONMENT = '/etc/blit/blit.env'
+KEY = '/etc/blit/report.key'
+SERVICE = '/etc/systemd/system/blit-report.service'
+TIMER = '/etc/systemd/system/blit-report.timer'
+MARK = '# blit-report: the key it asks with (blit-report off removes both lines)\n'
+
+
+def fail(why):
+    sys.exit('blit-report: ' + why)
+
+
+def ask(key, path, port=8080):
+    request = urllib.request.Request('http://127.0.0.1:%d%s' % (port, path),
+                                     headers={'Authorization': 'Bearer ' + key})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as answer:
+        return json.loads(answer.read(65536))
+
+
+def report(key, port=8080):
+    """The lines, each value checked for what it has to be."""
+    version = str(ask(key, '/v1/version', port)['server_version'])
+    health = ask(key, '/v1/health', port)
+    if not re.fullmatch(r'[0-9A-Za-z.+~-]{1,40}', version):
+        raise ValueError('version')
+    state = 'ok' if health['status'] == 'ok' else 'degraded'
+    displays = health['displays']
+    lines = ['blit_info{version="%s"} 1' % version,
+             'blit_uptime_seconds %d' % (int(health['uptime_ms']) // 1000),
+             'blit_monitors %d' % len(displays)]
+    for number, display in enumerate(displays, 1):
+        lines.append('blit_monitor{number="%d",size="%dx%d"} 1'
+                     % (number, int(display['width']), int(display['height'])))
+    lines += ['blit_health{state="%s"} 1' % state, 'blit_report_time_seconds %d' % time.time()]
+    return '\n'.join(lines) + '\n'
+
+
+def send(url):
+    """From the timer. Blit not answering, or not with this key yet, and the
+    store not answering are all silence; the next minute asks again."""
+    try:
+        body = report(os.environ['BLIT_REPORT_KEY'], port())
+        post(url, body.encode())
+    except (OSError, ValueError, KeyError, TypeError) as why:
+        print('nothing sent: %s' % type(why).__name__)
+
+
+def post(url, body):
+    urllib.request.urlopen(urllib.request.Request(url, data=body, method='POST', headers={
+        'Content-Type': 'text/plain', 'User-Agent': 'blit-report'}), timeout=10).close()
+
+
+def reachable(url):
+    """Before `on` makes anything: the name is known here, and the store takes
+    a report -- an empty one."""
+    host = urllib.parse.urlsplit(url).hostname
+    try:
+        socket.getaddrinfo(host, None)
+    except OSError:
+        fail('this machine does not know the name %s; nothing was changed' % host)
+    try:
+        post(url, b'')
+    except urllib.error.HTTPError as why:
+        fail('%s answers, but does not take reports there (%d); nothing was changed' % (host, why.code))
+    except OSError:
+        fail('%s does not answer; nothing was changed' % host)
+
+
+def port():
+    return int(os.environ.get('BLIT_REPORT_PORT', '8080'))
+
+
+def settings():
+    try:
+        with open(ENVIRONMENT) as f:
+            return f.readlines()
+    except PermissionError:
+        fail('run it with sudo')
+    except FileNotFoundError:
+        fail('Blit is not installed here (%s)' % ENVIRONMENT)
+
+
+def write(path, text, mode, like=None):
+    """Whole or not at all; the owner of `like` kept."""
+    new = path + '.new'
+    fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
+        if like:
+            was = os.stat(like)
+            os.fchown(f.fileno(), was.st_uid, was.st_gid)
+        os.fchmod(f.fileno(), mode)
+        os.fsync(f.fileno())
+    os.rename(new, path)
+
+
+def systemctl(*words):
+    return subprocess.run(('systemctl', '--quiet') + words, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode
+
+
+def root():
+    if os.geteuid() != 0:
+        fail('run it with sudo')
+
+
+def without(lines):
+    """The settings without the two lines `on` added."""
+    kept, skip = [], False
+    for line in lines:
+        if line == MARK:
+            skip = True
+        elif skip:
+            skip = False
+        else:
+            kept.append(line)
+    return kept
+
+
+def on(url):
+    root()
+    if not re.fullmatch(r'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._/-]*', url):
+        fail('not an address it can send to: %s' % url)
+    lines = without(settings())
+    if any(line.startswith('BLIT_LOOK_TOKEN=') for line in lines):
+        fail('there is a look-only key in %s already, not made here; it is left as it is' % ENVIRONMENT)
+    reachable(url)
+    # A second `on` keeps the key: Blit has it already.
+    try:
+        key = open(KEY).read().strip().partition('=')[2]
+    except FileNotFoundError:
+        key = secrets.token_hex(32)
+    if lines and not lines[-1].endswith('\n'):
+        lines[-1] += '\n'
+    program = os.path.realpath(__file__)
+    write(KEY, 'BLIT_REPORT_KEY=%s\n' % key, 0o600)    # read by systemd, for that service alone
+    write(ENVIRONMENT, ''.join(lines) + MARK + 'BLIT_LOOK_TOKEN=%s\n' % key,
+          os.stat(ENVIRONMENT).st_mode & 0o777, like=ENVIRONMENT)
+    write(SERVICE, '''# Made by `blit-report on`, removed by `blit-report off`.
+[Unit]
+Description=Tell the metrics store that Blit runs
+[Service]
+Type=oneshot
+ExecStart=%s send %s
+EnvironmentFile=%s
+DynamicUser=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TimeoutStartSec=30
+''' % (program, url, KEY), 0o644)
+    write(TIMER, '''# Made by `blit-report on`, removed by `blit-report off`.
+[Unit]
+Description=Tell the metrics store every minute that Blit runs
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target
+''', 0o644)
+    if systemctl('daemon-reload') or systemctl('enable', '--now', 'blit-report.timer'):
+        off()
+        fail('systemd did not take the timer; everything is taken away again')
+    print('On: every minute, to %s' % url)
+    try:
+        print('This is all it sends:\n' + report(key, port()), end='')
+    except (OSError, ValueError, KeyError, TypeError):
+        print('Its key works from the next start of Blit, which an update brings; nothing is sent before.\n'
+              'Blit was not restarted. Afterwards, `sudo blit-report show` prints what is sent.')
+    print('To take all of it away: sudo blit-report off')
+
+
+def off():
+    root()
+    systemctl('disable', '--now', 'blit-report.timer')
+    systemctl('stop', 'blit-report.service')
+    for path in (TIMER, SERVICE, KEY):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    systemctl('daemon-reload')
+    systemctl('reset-failed', 'blit-report.service')
+    lines = settings()
+    if without(lines) != lines:
+        write(ENVIRONMENT, ''.join(without(lines)), os.stat(ENVIRONMENT).st_mode & 0o777, like=ENVIRONMENT)
+    print('Off: the timer, its service and its key are gone. A running Blit forgets the key at its next start.')
+
+
+def show():
+    key = None
+    for line in settings():
+        name, _, value = line.strip().partition('=')
+        if name == 'BLIT_LOOK_TOKEN' or name == 'BLIT_AUTH_TOKEN' and key is None:
+            key = value.strip('"\'')
+            if name == 'BLIT_LOOK_TOKEN':
+                break
+    if not key:
+        fail('Blit has no key here')
+    try:
+        print(report(key, port()), end='')
+    except OSError as why:
+        fail('Blit does not answer with its key (%s); after `on` that needs one start of Blit' % why)
+
+
+def main(words):
+    if words[:1] == ['on'] and len(words) == 2:
+        on(words[1])
+    elif words == ['off']:
+        off()
+    elif words == ['show']:
+        show()
+    elif words[:1] == ['send'] and len(words) == 2 and 'BLIT_REPORT_KEY' in os.environ:
+        send(words[1])
+    else:
+        sys.exit(__doc__.strip())
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

@@ -39,7 +39,7 @@ GitHub's.
 - [Font assets](../assets/fonts/README.md) and [icons](../assets/fonts/icons/README.md)
   — what is shipped, its provenance and licences.
 - Manual pages: [`blit(8)`](../man/blit.8), [`blit.env(5)`](../man/blit.env.5),
-  [`blit-update-helper(8)`](../man/blit-update-helper.8).
+  [`blit-update-helper(8)`](../man/blit-update-helper.8), [`blit-report(8)`](../man/blit-report.8).
 
 **The API**
 

@@ -238,6 +238,8 @@ if [ -d "$ROOT/openapi" ]; then
 	cp -a "$ROOT/openapi" "$stage/usr/lib/blit/openapi"
 fi
 ln -s /usr/lib/blit/bin/blit-server "$stage/usr/bin/blit"
+# Off until an administrator runs `blit-report on`; no unit of it is shipped.
+install -m 0755 "$ROOT/packaging/blit-report" "$stage/usr/bin/blit-report"
 # The manual pages carry the package's own version in their title line.
 for page in "$ROOT"/man/*.[1-9]; do
     section=${page##*.}
@@ -427,6 +429,16 @@ fi
 exit 0
 EOF
 chmod 0755 "$stage/DEBIAN/postinst"
+# A report switched on goes with the package; an upgrade leaves it.
+cat > "$stage/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -e /etc/systemd/system/blit-report.timer ]; then
+    blit-report off || true
+fi
+exit 0
+EOF
+chmod 0755 "$stage/DEBIAN/prerm"
 # Gitea #205: the update helper keeps the installed pair, and the one an
 # upgrade replaced while it watches, in its private directory. A purge
 # takes them, and the watch, with it; a remove keeps them, as it keeps
@@ -462,7 +474,7 @@ Architecture: amd64
 Maintainer: ITD Labs <itdlabs@localhost>
 Depends: $blit_depends
 Recommends: hibr-ime-arabizi (>= 0.1.5)
-Suggests: hibr, blit-compositor
+Suggests: hibr, blit-compositor, python3
 Breaks: hibr (<< $HIBR_FRAME_V5), blit-compositor (>> $pkgver)
 Conflicts: $RETIRED_PACKAGES
 Replaces: $RETIRED_PACKAGES
