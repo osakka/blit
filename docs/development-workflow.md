@@ -350,10 +350,11 @@ means source and focused tests pass; “validated” means the matching runtime
 artifact passed the relevant end-to-end gate. Screenshots supplement API/state
 assertions; neither substitutes for the other.
 
-A release runs these steps in order. The gates run on this host, on a quiet
-machine; the packages are built in the Debian 13 build environment
-(`tools/build-env/`), which needs the exact pinned Hibr checkout inside this
-checkout; omitting it fails closed.
+A release runs these steps in order. The gates need no particular host: any
+box that can run `tools/run-gates-boxed.sh` will do, and `tools/box-probe.py`
+says in two seconds whether one can. The packages are built in the Debian 13
+build environment (`tools/build-env/`), which needs the exact pinned Hibr
+checkout inside this checkout; omitting it fails closed.
 
 The host is shared with other projects' suites, which take turns through
 one shared suite lock (a `flock` on a lock file the sharing sessions agree
