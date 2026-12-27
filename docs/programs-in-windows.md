@@ -9,6 +9,12 @@ what between the program, the desktop and Blit is
 wire is [the API guide's "Program windows"](api.md). This page is the
 promise: if what you see differs from it, that is a bug.
 
+![Hibr's desktop on Blit: a picture in the Image Viewer, and GTK's demo program in a window beside it](images/hui-on-blit.png)
+
+*A screenshot of the running programs, nothing drawn in afterwards: Blit
+0.3.157 and Hibr 0.99.636 in a clean container, on a simulated display,
+composed by the CPU.*
+
 ## Before you start
 
 - **Install** `blit-compositor` (`sudo apt install blit-compositor`; Hibr
