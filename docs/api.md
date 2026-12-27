@@ -181,8 +181,10 @@ curl --fail --header 'Authorization: Bearer TOKEN' \
   http://HOST:8080/v1/server
 ```
 
-The test-LAN package may bind to `0.0.0.0`, but that is not an authentication
-or firewall policy. Use a restricted management network and a real token. The
+A new install listens on `127.0.0.1` alone (since 0.3.159; an install made
+before keeps what its `blit.env` says, usually `0.0.0.0`). To serve other
+machines, set `BLIT_BIND_ADDRESS` yourself, on a network you trust: the
+listener is plain HTTP, and the token starts programs as any user. The
 update credential is separate from the API bearer token and is accepted only
 by the package-update headers.
 
@@ -514,7 +516,7 @@ status codes.
 | Control | `POST /v1/control/shutdown`, `/restart`, `GET/PUT /v1/control/shutdown-key` | Stop or restart the server; program the keyboard chord that stops it |
 | Updates | `PUT /v1/control/update`, `GET .../status`, `POST .../cancel`, `POST .../reset` | Upload and supervise a verified package update |
 
-The schema contains 60 path templates (`api_schema_gate.rb` checks the
+The schema contains 64 path templates (`api_schema_gate.rb` checks the
 count). Keep this table synchronized when a path is added, removed, or
 renamed; the schema remains the authoritative count.
 
@@ -579,7 +581,7 @@ name on top of its stack as the program sent it (or `null`), and `depth` the
 stack's size. It is cleared by RIS, a soft reset, and the program exiting.
 
 A session's `mouse_reporting` says what its program asked for: `mode`
-(1000, 1002, 1003 or 0), `sgr` for the SGR encoding (1006) and `pixels`
+(9, 1000, 1002, 1003 or 0), `sgr` for the SGR encoding (1006) and `pixels`
 for SGR-Pixels (1016), where a report carries the pointer's position in
 pixels of the surface, one-based, instead of its cell. Under 1016 motion is
 held to one report a frame (a fixed 16.7 ms), the newest
@@ -735,17 +737,20 @@ slow Hibr producer, a display-mode mismatch, or a damaged scene.
 The following is a complete text-session shape. The exact required and
 optional fields are defined by `CreateTerminalSession`; the example uses the
 server's ordinary shell policy and an explicit first display. Preserve every
-returned opaque ID rather than deriving one locally.
+returned opaque ID rather than deriving one locally. With a token configured,
+as the package does, add `--header "Authorization: Bearer $BLIT_AUTH_TOKEN"`
+to every request.
 
 ```sh
 set -eu
 base=${BLIT_URL:-http://127.0.0.1:8080}
 key="blit-$(date +%s)-$$"
+display=$(curl --fail --silent --show-error "$base/v1/displays" | jq -r '.displays[0].id')
 
 session=$(curl --fail --silent --show-error \
   --header 'Content-Type: application/json' \
   --header "Idempotency-Key: $key" \
-  --data '{"command":"/bin/sh","display_id":"display-1"}' \
+  --data "{\"command\":\"/bin/sh\",\"display_id\":\"$display\"}" \
   "$base/v1/terminal-sessions")
 printf '%s\n' "$session"
 session_id=$(printf '%s' "$session" | jq -r '.id')
@@ -753,7 +758,7 @@ session_id=$(printf '%s' "$session" | jq -r '.id')
 # Input is a subresource. The parent session route is not an input endpoint.
 curl --fail --silent --show-error \
   --header 'Content-Type: application/json' \
-  --data '{"data":"printf '\''BLIT API OK\\n'\''\\n","mode":"raw"}' \
+  --data '{"data":"printf '\''BLIT API OK\\n'\''\n","mode":"raw"}' \
   "$base/v1/terminal-sessions/$session_id/input"
 
 curl --fail --silent --show-error "$base/v1/diagnostics/runtime"
@@ -1044,9 +1049,11 @@ A display's mode is writable from 0.3.125 ([ADR
 size -- applies one of the display's `modes` at once, on trial:
 
 ```sh
-curl -X PATCH "$base/v1/displays/display-93" -d '{"configuration":{"mode":"1280x720@60"}}'
+patch() { curl --fail -X PATCH "$base/v1/displays/display-93" -H "Authorization: Bearer $BLIT_AUTH_TOKEN" \
+    -H 'Content-Type: application/json' -d "$1"; }      # display-93: an id from GET /v1/displays
+patch '{"configuration":{"mode":"1280x720@60"}}'
 # the screen is right? within 15 s:
-curl -X PATCH "$base/v1/displays/display-93" -d '{"configuration":{"mode":"keep"}}'
+patch '{"configuration":{"mode":"keep"}}'
 ```
 
 Not kept within the trial, it reverts by itself (`configuration.mode_trial`
@@ -3000,7 +3007,7 @@ It speaks the frame channel above as a producer, with these additions.
   answer are not picture lines and keep their shapes: `OK dmabuf=0
   window=0`, `OK dmabuf=1 fence=<0|1> formats=<list> window=0`, `ERROR 0
   EACCES`, `ERROR 0 EINVAL`; Blit refuses a hello of version 1 to 4 (or
-  any but 5) `ERROR 0 EINVAL` and closes the connection, the refusal every
+  any but 5 and 6) `ERROR 0 EINVAL` and closes the connection, the refusal every
   version reads. `HUD1 on|off` names no picture, and the binary `FRM1`,
   `FRM3` and `STA1` messages are unchanged. A relay rewrites ids with one
   rule: the third word of a picture's line.
@@ -4017,8 +4024,10 @@ Capture one display with:
 
 ```sh
 curl --fail --header "Authorization: Bearer $BLIT_AUTH_TOKEN" \
-  --output display.bmp http://HOST:8080/v1/diagnostics/screenshots/display-1
+  --output display.bmp http://HOST:8080/v1/diagnostics/screenshots/DISPLAY_ID
 ```
+
+`DISPLAY_ID` is an id from `GET /v1/displays`, such as `display-93`.
 
 The capture is a BMP of the next presented frame; taking it never forces a
 redraw (`?cached=1` is accepted and has no further effect). A screenshot is

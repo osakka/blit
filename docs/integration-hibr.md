@@ -136,9 +136,12 @@ To start a desktop through the API instead of the login screen:
 
 ```sh
 curl --fail -X POST -H 'Content-Type: application/json' \
-  -d '{"command":"/usr/share/blit/hibr/blit-session.hibr","arguments":["--session","blit","--name","display-1"],"display_id":"display-1","surface_mode":"terminal"}' \
+  -d '{"command":"/usr/share/blit/hibr/blit-session.hibr","arguments":["--session","blit","--name","main"],"display_id":"DISPLAY_ID","surface_mode":"terminal"}' \
   http://127.0.0.1:8080/v1/terminal-sessions
 ```
+
+`DISPLAY_ID` is an id from `GET /v1/displays`, such as `display-93`; with a
+token configured, every request here also needs `Authorization: Bearer`.
 
 Hibr's `desktop` defines the options; Blit does not reinterpret them.
 `--session NAME` (`-s`) is the held desktop's name, the same for the

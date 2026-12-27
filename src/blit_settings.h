@@ -265,7 +265,7 @@ static size_t settings_merge_object(const BlitInputDevice *device,
    KMS names a display after its DRM object id, "KMS connector 93"). ADR
    0064's stability test is what is being applied here -- stage 1 refused
    to persist against `input-node-<n>` because the kernel reassigns node
-   numbers, and `display-<n>` is enumeration order in exactly the same way. */
+   numbers, and `display-<n>` is the kernel's too, its connector's object id. */
 static const char *display_settings_key(const BlitDisplay *display)
 {
     return display->connector[0] != '\0' ? display->connector : display->name;

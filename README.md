@@ -64,7 +64,7 @@ Repository: [github.com/osakka/blit](https://github.com/osakka/blit).
   key that can only look (version and health); an optional allow-list of
   commands and an unprivileged mode; updates through the API only of a
   signed release, by a separate checked helper; Ctrl+Alt+Backspace to stop
-  it. Read [the note below](#before-you-put-it-on-a-network) first.
+  it. A new install [answers this machine alone](#who-can-reach-it).
 
 The full list, with when each arrived and how it has been proved, is in
 [features](docs/features.md).
@@ -96,16 +96,22 @@ restart blit` (ADR 0205). For programs in windows,
 Panel > Windows > Programs in Windows), and a terminal opened after that
 has `WAYLAND_DISPLAY`.
 
-### Before you put it on a network
+### Who can reach it
 
-The package's API listens on every network interface, over plain HTTP, and
-its token can start programs as any user, root included. On a network you do
-not trust, limit it to the machine itself: set
-`BLIT_BIND_ADDRESS=127.0.0.1` in `/etc/blit/blit.env`, then
-`sudo systemctl restart blit`. Hibr on the same machine needs no more. Also
-give nobody membership of the group `blit`: it can read the token. Both are
-known and open ([security review](docs/security-review-2026-11.md), SR-3 and
-SR-9).
+A new install answers this machine alone; Hibr and its Control Panel need no
+more. To reach the API from other machines, set `BLIT_BIND_ADDRESS=0.0.0.0`
+(or one address of this machine) in `/etc/blit/blit.env` and
+`sudo systemctl restart blit`. Do that only on a network you trust: the
+listener is plain HTTP, and the token can start programs as any user, root
+included.
+
+**An install older than 0.3.159** listens on every network interface, and an
+update leaves that as it is. To close it, set
+`BLIT_BIND_ADDRESS=127.0.0.1` the same way.
+
+The install adds the person who ran it to the group `blit`, which can read
+the token. Add nobody else you would not give root
+([security review](docs/security-review-2026-11.md), SR-3, open).
 
 ## First steps
 

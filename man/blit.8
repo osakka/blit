@@ -145,7 +145,8 @@ Changing it takes
 .TP
 .B BLIT_BIND_ADDRESS
 IPv4 address to listen on.
-Default 0.0.0.0, or 127.0.0.1 when no token is set.
+The packaged service sets 127.0.0.1 on a new install (since 0.3.159).
+Unset, it is 0.0.0.0, or 127.0.0.1 when no token is set.
 An address that is not IPv4 makes the server exit with status 2.
 .TP
 .B BLIT_ALLOW_UNAUTHENTICATED_NETWORK
@@ -717,15 +718,20 @@ The packaged unit restarts a failed server after 10 seconds, but systemd
 stops restarting it after three starts within 60 seconds.
 .SH SECURITY
 The API's token can start programs as any user, root included, and the
-packaged service listens on every network interface over plain HTTP.
-On a network that is not trusted, set
+listener is plain HTTP.
+A new install therefore listens on 127.0.0.1 alone; Hibr on the same machine
+needs no more.
+An install older than 0.3.159 listens on every network interface, and an
+update leaves its setting as it is: set
 .B BLIT_BIND_ADDRESS=127.0.0.1
 in
 .I /etc/blit/blit.env
-and restart the service: Hibr on the same machine needs no more.
+and restart the service to close it.
+Set another address only on a network that is trusted.
 Members of the group
 .B blit
-can read the token, so give nobody that membership.
+can read the token.
+The install adds the person who ran it; add nobody who should not be root.
 .B BLIT_COMMAND_ALLOWLIST
 limits which programs a session may start, and
 .B BLIT_LOOK_TOKEN

@@ -328,7 +328,12 @@ if [ ! -f /etc/blit/blit.env ]; then
     install -d -o root -g blit -m 0750 /etc/blit
     umask 077
     cat > /etc/blit/blit.env <<'CONFIG'
-BLIT_BIND_ADDRESS=0.0.0.0
+# Who can reach the API: this machine alone (SR-9, Gitea #191). Hibr and its
+# Control Panel run here and need no more. The API's token starts programs as
+# any user, and the listener is plain HTTP: 0.0.0.0 opens it to every network
+# this machine is on, so only where you trust all of them. An upgrade never
+# changes this line.
+BLIT_BIND_ADDRESS=127.0.0.1
 # Native KMS is the only presentation backend (ADR 0184); any other value is
 # diagnosed as invalid.
 BLIT_DISPLAY_BACKEND=kms
@@ -351,10 +356,10 @@ CONFIG
     chmod 0640 /etc/blit/blit.env
 fi
 # ADR 0065. The session API execve's a client-supplied command, so a network
-# listener without authentication is remote code execution. This file asks for
-# 0.0.0.0, so the install has to supply a token with it: a generated one, the
-# same way the update token is generated, rather than a default value or an
-# unauthenticated deployment.
+# listener without authentication is remote code execution, and on this machine
+# alone it would still be any local user's way to root. So the install supplies
+# a token: a generated one, the same way the update token is generated, rather
+# than a default value or an unauthenticated deployment.
 #
 # On an upgrade of a deployment that has none, the token is appended rather
 # than left absent -- the server refuses a network bind without one, and a

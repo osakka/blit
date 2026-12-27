@@ -2471,6 +2471,10 @@ static int terminal_consume_chunk(BlitRuntime *runtime, BlitSession *session,
         } else if (byte == 0x9c) {
             /* C1 ST with no string open: read and dropped. */
             offset += c1_width;
+        } else if (byte == 0x7f) {
+            /* DEL: no character. Of no width, it was kept as a mark on the
+               cell before it. */
+            ++offset;
         } else if (byte >= 0x20) {
             size_t consumed;
             uint32_t codepoint;

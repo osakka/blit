@@ -118,10 +118,11 @@ review](security-review-2026-11.md) are open; every other one was fixed in
 
 - **SR-3** (#185): membership of the group `blit` reaches the update
   helper's socket, the staging directory and the API token.
-- **SR-9** (#191): a fresh package listens on every network interface, over
-  plain HTTP. Until that default changes, limit it to the machine itself
-  where the network is not trusted (the [README](../README.md#before-you-put-it-on-a-network)
-  says how).
+- **SR-9** (#191), what is left: a new install answers its own machine alone
+  since 0.3.159; the listener is still plain HTTP, no list of allowed
+  commands is set by default, and a session request may set `LD_PRELOAD` and
+  its like. An older install keeps its address (the
+  [README](../README.md#who-can-reach-it) says how to close it).
 
 ## Waiting for hardware
 

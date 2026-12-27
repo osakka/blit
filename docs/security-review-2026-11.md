@@ -43,7 +43,7 @@ exercised with real dpkg in the Debian 13 release environment
 | SR-6 | High | `session_json` can overflow the 8 KB stack buffer of `GET /v1/login` -- fixed in 0.3.132 |
 | SR-7 | High | PTY master descriptors leak into every later session child, including ones run as another user -- fixed in 0.3.130 |
 | SR-8 | High | The root API token is put into the environment of children run as another user -- fixed in 0.3.135 |
-| SR-9 | High, accepted exception | The API token is a root shell, sent over plain HTTP on 0.0.0.0, with no default command allowlist -- open, the accepted LAN-testing exception; since 0.3.135 (SR-8) a child run as another user no longer holds it |
+| SR-9 | High, accepted exception | The API token is a root shell, sent over plain HTTP on 0.0.0.0, with no default command allowlist -- partly fixed: since 0.3.159 a new install binds 127.0.0.1 (an older one keeps its address); plain HTTP and no default allowlist remain; since 0.3.135 (SR-8) a child run as another user no longer holds it |
 | SR-10 | Medium | The helper reads the staged package three times by path, in a group-writable directory -- fixed in 0.3.132 |
 | SR-11 | Medium | Both tokens are compared with `strcmp` -- fixed in 0.3.132 |
 | SR-12 | Medium | An install blocks the server's main loop with no timeout; the console watchdog kills it at 120 s, mid-install -- fixed in 0.3.132 |
@@ -443,6 +443,10 @@ For the owner's test environment this is the approved exception, and it is
 listed here so that it stays a decision rather than a default. Before a
 release outside that environment, the default should be 127.0.0.1 (an SSH
 tunnel or a TLS proxy for remote use), with a default allowlist.
+
+**Since 0.3.159** (the owner, 2026-12-27) a new install's `blit.env` binds
+127.0.0.1; an upgrade never changes the address it finds. Left open: the
+default allowlist and refusing loader variables in a session's `environment`.
 
 > **Ticket: Release default: loopback bind, an allowlist, and no loader variables from clients**
 >

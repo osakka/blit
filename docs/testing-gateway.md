@@ -48,8 +48,8 @@ The package includes `blit.service`, which runs the server as root with the
 profile (ADR 0065) ships as an example drop-in,
 `/usr/share/doc/blit/examples/blit-unprivileged.conf`. Installation generates
 `/etc/blit/update.token` and an API `BLIT_AUTH_TOKEN` in `/etc/blit/blit.env`,
-both readable by root and the `blit` group. The default configuration binds
-`0.0.0.0:8080` for the trusted LAN; sets `LANG=C.UTF-8` and
+both readable by root and the `blit` group. A new install binds
+`127.0.0.1:8080`, this machine alone (since 0.3.159); it sets `LANG=C.UTF-8` and
 `LC_ALL=C.UTF-8`, so Hibr's Unicode desktop glyphs reach its PTY as UTF-8;
 and sets `BLIT_LOGIN_AUTOSTART=1` (start Hibr's root login screen),
 `BLIT_EXPECT_DESKTOP=1` and `BLIT_DISPLAY_BACKEND=kms`.

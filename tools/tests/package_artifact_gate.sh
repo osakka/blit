@@ -344,6 +344,43 @@ grep -Fx 'install -d -o root -g root -m 0700 /var/lib/blit/glyphs' "$glyph_contr
     rm -rf "$glyph_control"
     exit 1
 }
+# SR-9 (Gitea #191): a new install answers this machine alone, and an upgrade
+# leaves an operator's choice as it is. The package's own postinst is run, its
+# paths moved into a directory of the gate's and what needs root stood in for.
+bind_work=$glyph_control/bind
+mkdir -p "$bind_work/bin"
+for name in addgroup adduser usermod chown systemctl logname; do
+    printf '#!/bin/sh\nexit 0\n' > "$bind_work/bin/$name"
+done
+cat > "$bind_work/bin/install" <<'STUB'
+#!/bin/sh
+for last; do :; done
+mkdir -p "$last"
+STUB
+chmod 0755 "$bind_work"/bin/*
+bind_after() {   # CASE [the blit.env there before]: what blit.env binds after the postinst
+    case_root=$bind_work/$1
+    mkdir -p "$case_root/etc/blit" "$case_root/var/lib/blit/updates" "$case_root/run"
+    [ "$#" -lt 2 ] || printf '%s\n' "$2" > "$case_root/etc/blit/blit.env"
+    sed -e "s#/etc/blit#$case_root/etc/blit#g" -e "s#/var/lib/blit#$case_root/var/lib/blit#g" \
+        -e "s#/run/#$case_root/run/#g" "$glyph_control/postinst" > "$case_root/postinst"
+    env -u SUDO_USER PATH="$bind_work/bin:$PATH" sh "$case_root/postinst" configure >"$case_root/out" 2>&1 || {
+        echo "PACKAGE_ARTIFACT_FAIL the postinst failed ($1): $(tail -2 "$case_root/out")" >&2
+        exit 1
+    }
+    grep -q '^BLIT_AUTH_TOKEN=.' "$case_root/etc/blit/blit.env" || {
+        echo "PACKAGE_ARTIFACT_FAIL the postinst left no API token ($1)" >&2
+        exit 1
+    }
+    sed -n 's/^BLIT_BIND_ADDRESS=//p' "$case_root/etc/blit/blit.env" | tr '\n' ' '
+}
+bind_new=$(bind_after new)
+bind_kept=$(bind_after upgrade 'BLIT_BIND_ADDRESS=0.0.0.0')
+bind_unsaid=$(bind_after unsaid 'BLIT_DISPLAY_BACKEND=kms')
+[ "$bind_new" = '127.0.0.1 ' ] && [ "$bind_kept" = '0.0.0.0 ' ] && [ -z "$bind_unsaid" ] || {
+    echo "PACKAGE_ARTIFACT_FAIL blit.env binds '$bind_new' on a new install (not 127.0.0.1), '$bind_kept' after an upgrade from 0.0.0.0, '$bind_unsaid' after one that said nothing" >&2
+    exit 1
+}
 users=$(grep -c 'adduser --system' "$glyph_control/postinst" || true)
 grep -F -- '--disabled-password blit >' "$glyph_control/postinst" >/dev/null || users=0
 rm -rf "$glyph_control"

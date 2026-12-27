@@ -150,3 +150,16 @@ two reasons:
   as an unprivileged user under `SDL_VIDEODRIVER=dummy` in every gate in this
   repository, which shows the API, the device scan and the renderer do not
   need root — it does not show that a KMS deployment survives the switch.
+
+## Amended 2026-12-27 (0.3.159): a new install answers its own machine alone
+
+The package wrote `BLIT_BIND_ADDRESS=0.0.0.0` with a generated token: right
+for the owner's test network, wrong for a stranger's (SR-9, Gitea #191). The
+postinst now writes 127.0.0.1 into a new `blit.env`. It still writes that
+file once only, so an upgrade changes no one's address, and a `blit.env`
+that names none keeps the server's own default. Serving other machines is
+the operator's explicit line. The token is generated as before: on one
+machine it keeps other local users out.
+
+Evidence: `package_artifact_gate` runs the package's postinst for a new
+install, an upgrade from 0.0.0.0 and one whose file names no address.

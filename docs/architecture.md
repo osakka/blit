@@ -128,5 +128,5 @@ sends it, signed by a Blit release key, and no `blit` older than 0.3.133
 server has one, the bearer token. See `man blit`, ADR 0065 and the
 [November 2026 security review](security-review-2026-11.md), whose findings
 are fixed except SR-3 (group `blit` reaches the helper's socket and the API
-token) and SR-9 (the API on the LAN over plain HTTP, the accepted
-LAN-testing exception).
+token) and the rest of SR-9 (plain HTTP and no default list of allowed
+commands; a new install answers its own machine alone since 0.3.159).

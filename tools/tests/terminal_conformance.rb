@@ -783,6 +783,11 @@ cells = cell_map(snapshot)
 assert_equal("e\u0301", cells.fetch([0, 0]).fetch('text'),
              'combining cell retains extension')
 assert_equal('X', cells.fetch([1, 0]).fetch('text'), 'combining cursor advance')
+snapshot = run_case(base, 'ignored-controls',
+                    "printf 'A\\177\\005\\000B\\033(0q\\177q\\033(B'")
+cells = cell_map(snapshot)
+assert_equal(%w[A B ─ ─], (0..3).map { |x| cells.fetch([x, 0]).fetch('text') },
+             'DEL, ENQ and NUL are no character, and no mark on the one before')
 
 snapshot = run_case(base, 'wide-character-overwrite',
                     "printf '\\360\\237\\230\\200\\033[1;2Hx'")

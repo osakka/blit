@@ -1,8 +1,8 @@
 # Live diagnostic capture
 
 The probes below talk to the Blit named by `BLIT_LIVE`
-(`BLIT_LIVE=http://HOST:8080`); set it every time, since their built-in
-default is one fixed host (Gitea #168). The pointer probes also read
+(`BLIT_LIVE=http://HOST:8080`); they have no default and stop
+without it (Gitea #168). The pointer probes also read
 `BLIT_POINTER_ASYNC`, and the font probes `BLIT_FONT_ID`.
 
 `BLIT_AUTH_TOKEN=... ruby tools/probes/host_font_size.rb` uses the
@@ -456,7 +456,7 @@ the document also holds `font`, `server`, `login`, `display_layouts`,
 ([blit(8)](../man/blit.8) names the saved setting behind each environment
 variable). A display is keyed by its **connector name** (`state.connector`,
 `DP-1` on the live host), not by `display-<n>`, for the same stability
-reason: `display-<n>` is enumeration order. Its `name` is not the connector
+reason: `<n>` is the kernel's object id for the connector. Its `name` is not the connector
 (native KMS names it after its DRM object id, "KMS connector 93") and is the
 key only for a display that has no connector name; an entry under the name,
 as 0.3.26 wrote it, is read and moved to the connector key on the next save. The `displays` section is also the
@@ -751,7 +751,8 @@ For a real-host report, capture the three layers separately and keep the raw
 framebuffer beside the API snapshots:
 
 1. Query `/v1/version`, `/v1/topology`, and `/v1/diagnostics/runtime`.
-2. Capture `/v1/diagnostics/screenshots/display-1?cached=1` as BMP and convert
+2. Capture `/v1/diagnostics/screenshots/DISPLAY_ID?cached=1` (an id from
+   `/v1/displays`) as BMP and convert
    it to PNG without resizing.
 3. Start one ordinary shell surface through `/v1/terminal-sessions`, write a
    known marker, and run `pointer-artifact-capture.sh ... api`.

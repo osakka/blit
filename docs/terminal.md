@@ -61,7 +61,7 @@ Programs started in a session get `TERM=xterm-kitty` and
 | `CSI n G`, `` CSI n ` `` | Column absolute |
 | `CSI r;c H`, `CSI r;c f` | Cursor position (origin-relative under DECOM) |
 | `CSI n I`, `CSI n Z` | Tab forward / back |
-| `CSI n J`, `CSI ? n J` | Erase in display: below, above, all; 3 erases the scrollback only |
+| `CSI n J`, `CSI ? n J` | Erase in display: below, above, all; 3 erases the scrollback only (the plain form; `CSI ? 3 J` does nothing) |
 | `CSI n K`, `CSI ? n K` | Erase in line, 0–2 |
 | `CSI n L`, `CSI n M` | Insert / delete lines (within margins) |
 | `CSI n S`, `CSI n T` | Scroll up / down (within margins) |

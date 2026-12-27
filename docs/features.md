@@ -289,6 +289,7 @@ Errors are `application/problem+json` with stable codes.
 | Feature | Since | ADR | Status |
 | --- | --- | --- | --- |
 | Bearer token on every request; generated at install | 0.1 | 0065 | Used |
+| A new install answers its own machine alone; other machines only when `BLIT_BIND_ADDRESS` says so; an upgrade keeps the address it finds | 0.3.159 | 0065 | Tested (`package_artifact_gate` runs the postinst) |
 | Without a token, listens on 127.0.0.1 only, and refuses the network unless told otherwise | 0.1 | 0065 | Used |
 | A second key that can only look: `BLIT_LOOK_TOKEN` opens `GET /v1/version` and `GET /v1/health` and nothing else; off unless set | 0.3.153 | 0249 | Tested (`look_only_key_gate`: every path of the API, seven methods) |
 | Separate token for installing updates; since 0.3.133 an upload to a server with an API token needs the bearer token as well (security review SR-2) | 0.1; bearer 0.3.133 | 0008 | Used (`update_bearer_gate`) |
