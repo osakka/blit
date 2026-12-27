@@ -27,17 +27,7 @@ token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 env $GATE_SERVER_ENV $GATE_DISPLAY_ENV BLIT_AUTH_TOKEN="$token" \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        -H "Authorization: Bearer $token" \
-        "http://127.0.0.1:$port/v1/server" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/server" -H "Authorization: Bearer $token"
 
 for auth in none wrong; do
     case $auth in

@@ -24,31 +24,13 @@ trap cleanup EXIT INT TERM
 env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        "http://127.0.0.1:$port/v1/version" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep 0.2
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/version"
 
 response=$(curl --connect-timeout 2 --max-time 3 --fail --silent --show-error \
     --request POST "http://127.0.0.1:$port/v1/control/restart")
 printf '%s\n' "$response" | grep -q '"state":"restarting"'
 
-restarted=0
-for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        "http://127.0.0.1:$port/v1/version" >/dev/null 2>&1; then
-        restarted=1
-        break
-    fi
-    sleep 0.2
-done
-test "$restarted" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/version"
 runtime=$(curl --connect-timeout 2 --max-time 3 --fail --silent \
     "http://127.0.0.1:$port/v1/diagnostics/runtime")
 printf '%s\n' "$runtime" | grep -q '"ready":true'

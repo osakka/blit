@@ -33,16 +33,7 @@ env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_UPDATE_TOKEN_FILE="$token_file" BLIT_UPDATE_DIRECTORY="${TMPDIR:-/tmp}" \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        "http://127.0.0.1:$port/v1/server" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/server"
 
 # Hold a deliberately incomplete upload open. The server must remain
 # responsive and expose bounded progress while the upload is stalled.
@@ -60,7 +51,7 @@ ruby -rsocket -e '
 client_pid=$!
 
 active=0
-for attempt in 1 2 3 4 5; do
+for attempt in $(seq 30); do
     curl --connect-timeout 1 --max-time 2 --fail --silent \
         "http://127.0.0.1:$port/v1/control/update/status" >"$status"
     if grep -q '"active":true' "$status"; then

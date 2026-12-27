@@ -48,19 +48,7 @@ gcc -std=gnu99 -O1 -Wall -Wextra -Wno-format-truncation \
 env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_PSF_FONT="$FONT" "$BINARY" "$PORT" >"$LOG" 2>&1 &
 server_pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/version" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" -ne 1 ]; then
-    echo "adapter-coalesce gate: server did not start" >&2
-    cat "$LOG" >&2
-    exit 1
-fi
+gate_wait_ready "$server_pid" "$LOG" "http://127.0.0.1:$PORT/v1/version"
 
 curl -fsS -X POST "http://127.0.0.1:$PORT/v1/terminal-sessions" \
     -H 'Content-Type: application/json' \

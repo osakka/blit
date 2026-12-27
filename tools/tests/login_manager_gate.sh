@@ -35,17 +35,7 @@ $GATE_ROOT env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_LOGIN_AUTOSTART=0 BLIT_AUTH_TOKEN="$token" \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        -H "Authorization: Bearer $token" \
-        "http://127.0.0.1:$port/v1/version" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep .2
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/version" -H "Authorization: Bearer $token"
 
 first=$(curl --fail --silent --show-error \
     -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -58,7 +48,7 @@ test -n "$first_id"
 # /bin/true exits immediately. The manager must not leave a dead login screen
 # as a successful running resource; it starts a fresh supervised session.
 second_id=
-for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+for attempt in $(seq 150); do
     state=$(curl --fail --silent -H "Authorization: Bearer $token" \
         "http://127.0.0.1:$port/v1/login")
     second_id=$(printf '%s\n' "$state" | sed -n 's/.*"session":{"id":"\([0-9][0-9]*\)".*/\1/p')
@@ -110,17 +100,7 @@ $GATE_ROOT env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_LOGIN_AUTOSTART=0 BLIT_AUTH_TOKEN="$token" \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        -H "Authorization: Bearer $token" \
-        "http://127.0.0.1:$port/v1/version" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep .2
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/version" -H "Authorization: Bearer $token"
 curl --fail --silent --show-error -o /dev/null \
     -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
     --data '{}' "http://127.0.0.1:$port/v1/login"

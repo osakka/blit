@@ -41,6 +41,31 @@ gate_user() {
 	return 1
 }
 
+# gate_wait_ready PID LOG URL [CURL-ARGUMENT...]: until the server answers.
+# Only a wait, it asserts nothing about how fast a start is: half a minute, for
+# a loaded host, but over at once when the server is gone. It says what failed.
+gate_wait_ready() {
+	gate_ready_pid=$1 gate_ready_log=$2 gate_ready_url=$3
+	shift 3
+	gate_ready_tries=0
+	until curl --connect-timeout 1 --max-time 2 --fail --silent --output /dev/null \
+			"$@" "$gate_ready_url" 2>/dev/null; do
+		gate_ready_tries=$((gate_ready_tries + 1))
+		gate_ready_why=
+		[ "$gate_ready_tries" -lt 150 ] || gate_ready_why='does not answer'
+		# Not kill -0: a server of root's is not this user's to signal.
+		case $(sed -n 's/^State:[[:space:]]*//p' "/proc/$gate_ready_pid/status" 2>/dev/null) in
+		'' | Z*) gate_ready_why='has ended' ;;
+		esac
+		if [ -n "$gate_ready_why" ]; then
+			echo "GATE_SERVER_FAIL the gate's server $gate_ready_why ($gate_ready_url)" >&2
+			tail -n 20 "$gate_ready_log" >&2 2>/dev/null || true
+			return 1
+		fi
+		sleep 0.2
+	done
+}
+
 gate_env_setup() {
 	GATE_ENV_INPUT=$(mktemp -d "${TMPDIR:-/tmp}/blit-gate-no-input.XXXXXX") || return 1
 	# awk's ENVIRON names every exported variable exactly, whatever its value

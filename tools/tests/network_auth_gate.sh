@@ -44,20 +44,7 @@ env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_COMMAND_ALLOWLIST=/bin/true \
     "$BINARY" "$PORT" >"$LOG" 2>&1 &
 server_pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/v1/server" \
-       -H "Authorization: Bearer $TOKEN" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" -ne 1 ]; then
-    echo "network gate: server did not become ready" >&2
-    cat "$LOG" >&2
-    exit 1
-fi
+gate_wait_ready "$server_pid" "$LOG" "http://127.0.0.1:$PORT/v1/server" -H "Authorization: Bearer $TOKEN"
 
 BLIT_GATE_PORT="$PORT" BLIT_GATE_TOKEN="$TOKEN" \
     ruby "$ROOT/tools/tests/http_fragmentation_gate.rb" "$PORT"
@@ -198,19 +185,7 @@ env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_AUTH_TOKEN="$TOKEN" BLIT_COMMAND_ALLOWLIST=/bin/sh \
     "$BINARY" "$TOKEN_PORT" >>"$LOG" 2>&1 &
 token_server_pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -o /dev/null "http://127.0.0.1:$TOKEN_PORT/v1/version" \
-       -H "Authorization: Bearer $TOKEN" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" -ne 1 ]; then
-    echo "network gate: token-injection server did not become ready" >&2
-    exit 1
-fi
+gate_wait_ready "$token_server_pid" "$LOG" "http://127.0.0.1:$TOKEN_PORT/v1/version" -H "Authorization: Bearer $TOKEN"
 
 token_session=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
@@ -283,20 +258,8 @@ trap posture_cleanup EXIT HUP INT TERM
 env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     "$BINARY" "$POSTURE_PORT" >"$POSTURE_LOG" 2>&1 &
 posture_pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -o "$POSTURE_BODY" \
-       "http://127.0.0.1:$POSTURE_PORT/v1/server" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" -ne 1 ]; then
-    echo "network gate: the default-posture server did not become ready" >&2
-    cat "$POSTURE_LOG" >&2
-    exit 1
-fi
+gate_wait_ready "$posture_pid" "$POSTURE_LOG" "http://127.0.0.1:$POSTURE_PORT/v1/server"
+curl -fsS -o "$POSTURE_BODY" "http://127.0.0.1:$POSTURE_PORT/v1/server"
 default_bind=$(ruby -rjson -e '
   puts JSON.parse(File.read(ARGV.fetch(0))).fetch("listener").fetch("bind")
 ' "$POSTURE_BODY")
@@ -339,20 +302,8 @@ env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_BIND_ADDRESS=0.0.0.0 BLIT_ALLOW_UNAUTHENTICATED_NETWORK=1 \
     "$BINARY" $((POSTURE_PORT + 2)) >"$POSTURE_LOG" 2>&1 &
 posture_pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl -fsS -o "$POSTURE_BODY" \
-       "http://127.0.0.1:$((POSTURE_PORT + 2))/v1/diagnostics" 2>/dev/null; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-if [ "$ready" -ne 1 ]; then
-    echo "network gate: the override-posture server did not become ready" >&2
-    cat "$POSTURE_LOG" >&2
-    exit 1
-fi
+gate_wait_ready "$posture_pid" "$POSTURE_LOG" "http://127.0.0.1:$((POSTURE_PORT + 2))/v1/diagnostics"
+curl -fsS -o "$POSTURE_BODY" "http://127.0.0.1:$((POSTURE_PORT + 2))/v1/diagnostics"
 if ! ruby -rjson -e '
   exit JSON.parse(File.read(ARGV.fetch(0))).fetch("warnings")
            .include?("unauthenticated_network_listener") ? 0 : 1

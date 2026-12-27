@@ -33,16 +33,7 @@ env $GATE_SERVER_ENV $GATE_DISPLAY_ENV \
     BLIT_UPDATE_TOKEN_FILE="$token_file" BLIT_UPDATE_DIRECTORY="${TMPDIR:-/tmp}" \
     "$binary" "$port" >"$log" 2>&1 &
 pid=$!
-ready=0
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl --connect-timeout 1 --max-time 2 --fail --silent \
-        "http://127.0.0.1:$port/v1/server" >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-test "$ready" = 1
+gate_wait_ready "$pid" "$log" "http://127.0.0.1:$port/v1/server"
 
 # Send valid headers and deliberately hold the body open. The server must
 # release the staged upload after its bounded idle interval.

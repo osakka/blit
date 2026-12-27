@@ -97,7 +97,8 @@ Dir.mktmpdir('blit-cursor-trail') do |work|
     sleep 0.3 if expected == START
     seen = nil
     begin
-      Timeout.timeout(2) { sleep 0.03 until (seen = blocks) == wanted }
+      # Where, not how soon: two seconds were too few once on a loaded host.
+      Timeout.timeout(15) { sleep 0.03 until (seen = blocks) == wanted }
     rescue Timeout::Error
       failures << "#{name}: cursor drawn at #{seen.inspect}, expected #{wanted.inspect}"
     end
