@@ -120,6 +120,24 @@ def holds(seconds, what)
   previous - first
 end
 
+# What every process of this gate's is doing: once, for half a minute, a server
+# that had said it restarts did not come back, and nothing said where it was.
+def processes
+  Dir['/proc/[0-9]*'].filter_map do |dir|
+    line = File.read("#{dir}/cmdline").tr("\0", ' ').strip
+    next unless line.match?(/blit-server|login_identity/)
+    listens = Dir["#{dir}/fd/*"].count { |fd| (File.readlink(fd) rescue '').start_with?('socket:') }
+    tasks = Dir["#{dir}/task/*"].map do |task|
+      "#{File.read("#{task}/comm").strip}:#{File.read("#{task}/status")[/^State:\s*(\S)/, 1]}:" \
+        "#{File.read("#{task}/wchan") rescue '?'}:#{(File.read("#{task}/syscall") rescue '?').split.first}"
+    end
+    "#{File.basename(dir)} #{line[0, 60]} sockets=#{listens} #{tasks.join(' ')}"
+  rescue SystemCallError
+    nil
+  end.push(File.read('/proc/net/tcp').lines.grep(format(':%04X', PORT)).map { |l| l.split[1, 5].join(' ') }.join(' | '),
+           (File.read('/proc/pressure/memory') rescue '')).join("\n")
+end
+
 # One restart: the uptime falls, and the server answers again.
 def restarts(what, seconds = 30)
   before = uptime_ms
@@ -131,6 +149,8 @@ def restarts(what, seconds = 30)
       nil
     end
   end
+rescue RuntimeError => e
+  raise "#{e.message}\n#{processes}"
 end
 
 Dir.mktmpdir('blit-restart-after-update') do |root|
