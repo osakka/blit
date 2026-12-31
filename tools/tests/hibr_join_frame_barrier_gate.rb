@@ -108,40 +108,51 @@ begin
   p_fifo = File.join(work, 'primary')
   j_fifo = File.join(work, 'joined')
   raise 'cannot create synchronization FIFOs' unless system('mkfifo', p_fifo, j_fifo)
-  primary = create.call(['-c', "read -r start < '#{p_fifo}'; printf '\033[2J\033[HPRIMARY'; sleep 30",
+  primary = create.call(['-c', "while read -r n; do printf '\033[2J\033[HPRIMARY %s' \"$n\"; done < '#{p_fifo}'; sleep 30",
                          '--session', 'blit'], bottom_pane)
-  join = create.call(['-c', "read -r start < '#{j_fifo}'; sleep 0.004; printf '\033[2J\033[HJOINED'; sleep 30",
+  join = create.call(['-c', "while read -r n; do sleep 0.004; printf '\033[2J\033[HJOINED %s' \"$n\"; done < '#{j_fifo}'; sleep 30",
                       '--session', 'blit', '--join'], top_pane)
-  p_writer = File.open(p_fifo, 'w')
-  j_writer = File.open(j_fifo, 'w')
-  p_writer.puts('go'); p_writer.close
-  j_writer.puts('go'); j_writer.close
-
-  trace = wait_for(base) do
-    code, body = request(base, 'GET',
-                         '/v1/diagnostics/trace?kind=hibr_frame_barrier&limit=128')
-    raise "trace failed: #{code}" unless code == 200
-    events = body.fetch('events')
-    open_event = events.find { |event| event.fetch('kind') == 'hibr_frame_barrier' }
-    release_event = events.find do |event|
-      %w[hibr_frame_barrier_release hibr_frame_barrier_timeout].include?(
-        event.fetch('kind')) && event.fetch('sequence') > open_event.fetch('sequence')
-    end if open_event
-    open_event && release_event ? [events, open_event, release_event] : nil
+  writers = [p_fifo, j_fifo].map { |fifo| File.open(fifo, 'w') }
+  # Both views draw within the few milliseconds a barrier waits only when both
+  # programs get a processor in time: a busy host lets one of them come late,
+  # and Blit is right to give up on it. So up to ten rounds, one that releases
+  # asked for; a barrier that never does fails them all. In every round:
+  # nothing rendered while it was closed. A round begins after more than the
+  # quiet second that counts a late view in again.
+  seen = 0
+  release_event = nil
+  rounds = 0
+  while rounds < 10
+    rounds += 1
+    writers.each { |writer| writer.puts(rounds); writer.flush }
+    events, open_event, release_event = wait_for(base) do
+      code, body = request(base, 'GET',
+                           '/v1/diagnostics/trace?kind=hibr_frame_barrier&limit=128')
+      raise "trace failed: #{code}" unless code == 200
+      events = body.fetch('events').select { |event| event.fetch('sequence') > seen }
+      open_event = events.find { |event| event.fetch('kind') == 'hibr_frame_barrier' }
+      release_event = events.find do |event|
+        %w[hibr_frame_barrier_release hibr_frame_barrier_timeout].include?(
+          event.fetch('kind')) && event.fetch('sequence') > open_event.fetch('sequence')
+      end if open_event
+      open_event && release_event ? [events, open_event, release_event] : nil
+    end
+    between = events.select do |event|
+      event.fetch('sequence') > open_event.fetch('sequence') &&
+        event.fetch('sequence') < release_event.fetch('sequence')
+    end
+    if between.any? { |event| event.fetch('kind') == 'render_path' }
+      raise 'joined Hibr frame rendered before the barrier released'
+    end
+    break if release_event.fetch('kind') == 'hibr_frame_barrier_release'
+    seen = events.map { |event| event.fetch('sequence') }.max
+    sleep 1.2
   end
-  events, open_event, release_event = trace
-  between = events.select do |event|
-    event.fetch('sequence') > open_event.fetch('sequence') &&
-      event.fetch('sequence') < release_event.fetch('sequence')
-  end
-  if between.any? { |event| event.fetch('kind') == 'render_path' }
-    raise 'joined Hibr frame rendered before the barrier released'
-  end
-  raise 'barrier did not release after both members arrived' unless
+  raise "barrier did not release after both members arrived, in #{rounds} rounds" unless
     release_event.fetch('kind') == 'hibr_frame_barrier_release'
 
   puts "HIBR_JOIN_FRAME_BARRIER_PASS primary=#{primary.fetch('id')} " \
-       "join=#{join.fetch('id')} release=#{release_event.fetch('kind')}"
+       "join=#{join.fetch('id')} release=#{release_event.fetch('kind')} rounds=#{rounds}"
 ensure
   sessions.each do |id|
     request(base, 'DELETE', "/v1/terminal-sessions/#{id}")

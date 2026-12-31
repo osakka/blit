@@ -100,6 +100,7 @@ Dir.mktmpdir('blit-under-text-picture') do |root|
             "$columns" "$rows" "$Z" "$1"
     }
     printf '\033[?25l'
+    : >"$READY"
     while read -r step; do
         case "$step" in
         place) place /wAA ;;
@@ -125,7 +126,7 @@ Dir.mktmpdir('blit-under-text-picture') do |root|
   Timeout.timeout(15) { loop { break if (request('GET', '/v1/version').first rescue nil) == 200; sleep 0.1 } }
   code, created = request('POST', '/v1/terminal-sessions',
                           { command: '/bin/sh', arguments: [script], pane_id: 'pane-display-1-1',
-                            environment: { 'Z' => Z_WALLPAPER.to_s } })
+                            environment: { 'Z' => Z_WALLPAPER.to_s, 'READY' => File.join(root, 'ready') } })
   check(code == 201, "session: #{code} #{created}")
   session = created.fetch('id')
   request('POST', '/v1/input/inject', { kind: 'pointer_motion', x: 0, y: H - 1 })
@@ -147,6 +148,9 @@ Dir.mktmpdir('blit-under-text-picture') do |root|
     request('POST', "/v1/terminal-sessions/#{session}/input", { data: "#{name}\n" })
     sleep 0.6
   end
+  # A step typed before the program has turned the echo off is a line on the
+  # screen, and the picture a row too low.
+  wait_until('the program did not start') { File.exist?(File.join(root, 'ready')) }
   step.call('place')
   wait_until('the image was not stored') { get("/v1/terminal-sessions/#{session}")['graphics'].length == 1 }
   # All of it but the few pixels of the pointer, parked at the bottom left.
