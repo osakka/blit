@@ -28,6 +28,7 @@ BINARY = ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server')
 FONT = ENV.fetch('BLIT_GATE_FONT',
                  File.join(ROOT, 'assets/fonts/Blit-Terminus16.psf'))
 HZ = 60
+ROUNDS = 8
 
 abort("kms-frame-timing gate: missing #{BINARY}") unless File.executable?(BINARY)
 # Scheduling does not depend on the compositor; the surfaceless GLES backend
@@ -150,8 +151,11 @@ Dir.mktmpdir('blit-frame-timing') do |root|
     rounds = 1
     # The two are measured one after the other, and a host that gets busier
     # between them makes the second look worse. A fault of Blit's is in every
-    # round of four seconds; the host's need not be. So three rounds at most.
-    while !(failures = judge(immediate, late)).empty? && rounds < 3
+    # round of four seconds; the host's need not be. So eight rounds at most:
+    # three were not enough on a server that gave this box little more than
+    # half the frames (2026-12-31, 44.7 a second of 60). A late timing that
+    # does nothing waits as long as immediate in all eight.
+    while !(failures = judge(immediate, late)).empty? && rounds < ROUNDS
       warn "kms-frame-timing gate: round #{rounds}: #{failures.join('; ')}"
       rounds += 1
       %w[immediate late].each do |timing|
