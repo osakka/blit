@@ -140,10 +140,11 @@ Dir.mktmpdir('blit-gles-setting') do |root|
     abort "GLES_COMPOSITOR_FAIL an orderly stop cost the next start GLES: #{state.inspect}" unless
       state['active'] == 'gles'
   end
-  server(port, env.merge('BLIT_GLES_GUARD_SECONDS' => '1')) do |base|
+  # Six seconds, not one: the marker is to be seen before they are over.
+  server(port, env.merge('BLIT_GLES_GUARD_SECONDS' => '6')) do |base|
     abort 'GLES_COMPOSITOR_FAIL a GLES start left no marker' unless File.exist?(marker)
     abort 'GLES_COMPOSITOR_FAIL GLES did not start after the guard' unless compositor(base)['active'] == 'gles'
-    Timeout.timeout(10) do
+    Timeout.timeout(30) do
       until !File.exist?(marker)
         Net::HTTP.post(base + '/v1/input/inject',
                        JSON.generate(kind: 'pointer_motion', x: 100 + rand(200), y: 100),

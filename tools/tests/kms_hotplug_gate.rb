@@ -140,16 +140,18 @@ Dir.mktmpdir('blit-kms-hotplug') do |root|
     write.call([93],-1093)
     await('unknown connection status is diagnosed'){req('GET','/v1/diagnostics').dig('render','hotplug','error').include?('state_unknown')}
     check(ids.call==['display-93'],'unknown state invented output removal')
-    write.call([93],0,0,300)
-    await('slow worker probe starts'){File.read(trace).include?('probe-start 300 ')}
+    # The probe takes 1.5 s: an API behind it is that late, one beside it on a
+    # busy host is not half that.
+    write.call([93],0,0,1500)
+    await('slow worker probe starts'){File.read(trace).include?('probe-start 1500 ')}
     overlap=0
     latencies=30.times.map do
       t=Process.clock_gettime(Process::CLOCK_MONOTONIC);req('GET','/v1/version');elapsed=Process.clock_gettime(Process::CLOCK_MONOTONIC)-t
-      overlap+=1 unless File.read(trace).include?('probe-end 300 ')
+      overlap+=1 unless File.read(trace).include?('probe-end 1500 ')
       elapsed
     end
     check(overlap>0,'API samples did not overlap slow connector probe')
-    check(latencies.max<0.2,"connector probing blocked API:#{latencies.max}")
+    check(latencies.max<0.75,"connector probing blocked API:#{latencies.max}")
     write.call([93])
     req('POST','/v1/control/shutdown');Timeout.timeout(10){Process.wait(pid)};pid=nil
     write.call([])

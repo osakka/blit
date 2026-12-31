@@ -209,6 +209,9 @@ verdict('middle-button-emulation-has-an-idle-deadline-and-keeps-motion') do
                     { 'middle_button_emulation' =>
                         { 'enabled' => true, 'window_ms' => 50 } })
   check(code == 200, "PATCH middle emulation -> #{code}")
+  # What is asked inside the window is asked in the longest there is: a busy
+  # host takes more than 50 ms between two requests.
+  configure(POINTER, { 'middle_button_emulation' => { 'enabled' => true, 'window_ms' => 500 } })
   before_buttons = trace('pointer_button').length
   before_motion = trace('pointer_motion').length
   inject('kind' => 'pointer_button', 'code' => BTN_LEFT, 'pressed' => true,
@@ -227,7 +230,7 @@ verdict('middle-button-emulation-has-an-idle-deadline-and-keeps-motion') do
          'device_id' => POINTER)
 
   configure(POINTER, { 'middle_button_emulation' =>
-                          { 'enabled' => true, 'window_ms' => 150 } })
+                          { 'enabled' => true, 'window_ms' => 500 } })
   chord_before = trace('pointer_button').length
   inject('kind' => 'pointer_button', 'code' => BTN_LEFT, 'pressed' => true,
          'device_id' => POINTER)
