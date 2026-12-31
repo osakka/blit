@@ -940,6 +940,7 @@ def multi(server, a, work, b):
         # route as their actions in key order with the letters around them;
         # the key itself is not sent, nor its release. Unset, the key is a key.
         ch.line('INPUT imekeys cycle=ctrl-space back=ctrl-shift-space teach=ctrl-t\n')
+        keep_applied(ch)
         key(30, 1, 0)
         key(29, 1)
         key(57, 1, 0)
@@ -963,6 +964,7 @@ def multi(server, a, work, b):
         key(29, 0)
         ra.expect(['key 20 29 press', 'ime 20 cycle 57', 'key 20 29 release'], 'a refused line kept the set')
         ch.line('INPUT imekeys\n')
+        keep_applied(ch)
         key(29, 1)
         key(57, 1, 0)
         key(29, 0)
