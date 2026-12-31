@@ -401,7 +401,7 @@ title bar beside close, minimise, shade and zoom.
 
 ADR 0212. 20 glyphs at U+10129A–1012AD draw controls out of cells, in the
 same roles as the window chrome, listed in the catalogue's `cell_geometry`
-section. The next free codepoint is U+1014D9 (the outer-edge frame, below,
+section. The next free codepoint is U+1014DB (the outer-edge frame, below,
 is U+1012AE–1012BA, the pressed boxes and grow box U+1012BB–1012C4, the
 hui mark, a colour icon, U+1012C5–1012C6, the wiretap icons, on and
 off, U+1012C7–1012CA, their one-column forms U+1012CB–1012CC, and the
@@ -413,7 +413,8 @@ player glyphs of ADR 0237: LCD digits U+101314–10135E, LED meters
 U+10135F–101372, sliders U+101373–101377, faders U+101378–10137C,
 transport U+10137D–1013A0, discs, records and cassettes U+1013A1–1013D0,
 keys U+1013D1–1013D4, the big discs U+1013D5–101494, the slider
-styles U+101495–1014A8, and the scroll bar styles U+1014A9–1014D8).
+styles U+101495–1014A8, the scroll bar styles U+1014A9–1014D8, and the
+hudhud sign U+1014D9–1014DA).
 - **Checkbox,** one cell: an 11x11 square on the text row (as the window
   boxes), in Chalk and Slate, off, on and mixed (`chalk-check-off`, `-on`,
   `-mixed`; `slate-check-*`). Chalk: a plain 1 px square, an X when checked,

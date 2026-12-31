@@ -9,7 +9,7 @@
    cell), thumb-start, thumb-mid, thumb-grip, thumb-end, cap-end; classic
    at U+1014A9, modern U+1014B9, simple U+1014C9. Checked:
    - each is coverage, never a fallback, has ink, and draws as the raster
-     does; U+1014D9, after them, draws nothing;
+     does; U+1014DB, after them and the hudhud sign, draws nothing;
    - the track and the caps join edge to edge: cap-start -> track -> track
      -> cap-end meet across each cell boundary with the same profile
      (modern, simple), or (classic) with the same two edge lines and the
@@ -39,7 +39,7 @@
                                            __LINE__, w, h, cp); return 1; } } while (0)
 
 #define FIRST 0x1014A9U
-#define NEXT_FREE 0x1014D9U
+#define NEXT_FREE 0x1014DBU
 enum { CLASSIC, MODERN, SIMPLE };
 enum { CAP0, TRACK, THUMB, TSTART, TMID, TGRIP, TEND, CAP1, PIECES };
 

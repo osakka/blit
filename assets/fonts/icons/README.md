@@ -55,6 +55,7 @@ codepoints, of which a non-folder kind now uses only the classic two.
 | file-image-jpg/png/gif-left, -right | U+10122B–U+101230 | The picture with its format on a label (JPG orange, PNG blue, GIF violet); one look each (0.3.8) |
 | file-<kind>-<colour>-left, -right | U+1010F3–U+10122A | Thirty-nine more, eight codepoints each in this order: special folders with a badge (folder-git, -config, -local, -system, -desktop, -downloads, -documents, -music, -pictures, -videos, -apps, -games), then rc, history, service, key, network, cron, readme, license, log, kernel, boot, c, asm, makefile, patch, json, vector, rom, ebook, exe, disc, package, library, lock, database, usb, share |
 | hui-mark-left, hui-mark-right | U+1012C5, U+1012C6 | The hui mark (0.3.51): the monogram H U i in teal, no disc: a full left stem, a crossbar, the lower half joined as a U whose right side ends at the crossbar (0.3.158), a dot for the i; one mark, two columns. U+101231–1012C4 between are window and control glyphs (`cell_geometry`) |
+| hudhud-left, hudhud-right | U+1014D9, U+1014DA | Hudhud (0.3.160), the chat app's sign: a hoopoe's head, crest and beak in one outline, the eye open; one sign, two columns, in the text's own colour, so dark on light and light on dark |
 | wiretap-left, wiretap-right | U+1012C7, U+1012C8 | wiretap on (0.3.52), Hibr's network monitor and firewall: a water tap in water blue, side on: a wall stub, the body with its spout curving down, a T handle, and a drop falling from the spout; one icon, two columns |
 | wiretap-off-left, wiretap-off-right | U+1012C9, U+1012CA | wiretap off (0.3.52): the same tap with no drop; one icon, two columns |
 | wiretap-1, wiretap-1-off | U+1012CB, U+1012CC | wiretap on and off in one column (0.3.53): a bolder tap in the same water blue, the body with its spout curving down and a T handle, with a drop under the spout (on) or without it (off); one drawing, `wiretap-1.svg`, the drop at `data-level` 1 (`signal_level` 1 on, 0 off) |
@@ -170,7 +171,7 @@ scroll bar styles follow (0.3.137), cell geometry with part `scrollbar`:
 classic U+1014A9–1014B8, modern U+1014B9–1014C8 and simple
 U+1014C9–1014D8, each a horizontal bar's eight pieces then a vertical
 bar's (`scrollbar-<style>-<h|v>-<piece>`: cap, track, thumb, thumb-start,
-thumb-mid, thumb-grip, thumb-end, cap). U+1014D9 is the next free
+thumb-mid, thumb-grip, thumb-end, cap). U+1014DB is the next free
 codepoint.
 
 An icon wider than a cell carries `columns` and its `column`; one taller

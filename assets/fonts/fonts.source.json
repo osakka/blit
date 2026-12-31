@@ -245,7 +245,7 @@
       "family": "Blit Icons",
       "file": "BlitIcons-Regular.ttf",
       "source": "Blit original artwork, built by tools/fonts/build-blit-icons.py from icons/catalogue.json",
-      "sha256": "3cdd2e2889451e4f78d21a473df28c7034d4fe1fdcdd551d4cf1db8bcebeee12",
+      "sha256": "03becd9bfa649d0e37d50d95b5394b32ebd876d3222c3128d44339cc7b95f266",
       "license_file": "icons/LICENSE.txt"
     },
     "nerd": {
@@ -424,7 +424,7 @@
     "catalogue": "icons/catalogue.json",
     "format": "COLR v0 / CPAL; original SVG paths; monochrome U+270E pen alias",
     "sources": {
-      "icons/catalogue.json": "bed9e989a04d97ae453cc45c56a2173d431362f1fafc0a390847ace233b5acbb",
+      "icons/catalogue.json": "9b710629779aa088d0d8c594014b9bc2e9bd3372f416fd9859894020df82d753",
       "icons/berkanan.svg": "f16019c94cf20f1a9dc42b7127e04ed68b0303260e6a8935ede1110bc1abdd5f",
       "icons/wired.svg": "6a5207758fb6ef13dbda9d5392fb32aeb9e6c9beea33280ecf46bd64fe2200b1",
       "icons/LICENSE.txt": "a1f68010aa91a710d0b41857f158f3fb1316778a0dc13321577f86cb82a9badb",
@@ -441,6 +441,7 @@
       "icons/volume.svg": "fc3c51ad38f6d9baa01595ca4d0a72f34658d837cfcafc6fb7a912c2817a8b87",
       "icons/volume-muted.svg": "e275dca2d8dcf784571cb1e93febd7383c61ab36045b0941aa23a0a2022a9211",
       "icons/hui.svg": "241ae2f5838673529391ca91d5f010b9db9e8307bcc8fc4860bf2edccaaaf1cb",
+      "icons/hudhud.svg": "9354dca8070c010894e9a4e7fff170d2b21ebe01ae0922f7219e6b271edf23b6",
       "icons/hui-mark.svg": "f2df63bc6c3d86ba5c815102cf0b9a3d715f4e788605dd2c7073639151a39532",
       "icons/wiretap.svg": "5e1805716fc740dd5db21f1a86d42a4dcfdf1581499787c3112cda79ae7844ca",
       "icons/wiretap-off.svg": "ca9d0007d10cca9a8791f3ee53600e802ed7590eb69b2c315a23d5425d317a47",

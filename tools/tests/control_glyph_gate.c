@@ -26,7 +26,7 @@
    (ADR 0237, player_glyph_gate), U+10137D-1013D0 the transport and now-playing icons and U+1013D1-1013D4
    the key ends (window_style_gate) and U+1013D5-101494 the big discs; U+101495-1014A8 the slider styles (player_glyph_gate)
    and U+1014A9-1014D8 the scroll bar styles (ADR 0237, scrollbar_glyph_gate). */
-#define NEXT_FREE 0x1014D9U
+#define NEXT_FREE 0x1014DBU
 
 /* Pens are used by Slate's checkbox (the 4th to 6th glyph) and from the
    Slate switch on (the 11th): written out here, not read from the header. */

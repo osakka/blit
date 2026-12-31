@@ -2218,7 +2218,7 @@ GET /v1/fonts/sets/{set}/{name}          one name's record
 ```
 
 **The sets.** `blit` is Blit's own icon catalogue (its `icons`,
-`text_glyphs` and `cell_geometry` ids, one namespace; 898 ids, 876 listed:
+`text_glyphs` and `cell_geometry` ids, one namespace; 900 ids, 878 listed:
 the 22 deprecated ones are not), scope `terminal-local` (its codepoints are
 Blit's, and another terminal may draw something else there), version the
 SHA-256 of the catalogue as packaged -- `GET /v1/fonts/icons`' `revision`.
@@ -2248,7 +2248,7 @@ set's ranges are those of its names' first codepoints.
 ```json
 {"sets": [
   {"id": "blit", "owner": "blit", "scope": "terminal-local",
-   "version": "<sha-256 of icons/catalogue.json>", "count": 876, "faces": ["blit-icons"],
+   "version": "<sha-256 of icons/catalogue.json>", "count": 878, "faces": ["blit-icons"],
    "source": "shipped"},
   {"id": "nerd-cod", "owner": "nerd", "scope": "portable", "version": "3.4.0",
    "count": 438, "faces": ["symbols-nerd-font-mono"], "source": "shipped"},

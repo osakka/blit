@@ -606,6 +606,8 @@ Text aliases use the terminal foreground, not intrinsic colour.
 | `transport-shuffle` | `U+10139E` | `"\udbc4\udf9e"` |
 | `transport-wide-shuffle-left` | `U+10139F` | `"\udbc4\udf9f"` |
 | `transport-wide-shuffle-right` | `U+1013A0` | `"\udbc4\udfa0"` |
+| `hudhud-left` | `U+1014D9` | `"\udbc5\udcd9"` |
+| `hudhud-right` | `U+1014DA` | `"\udbc5\udcda"` |
 
 Berkanan preserves its runic meaning; it is not the Bluetooth icon. Existing standard/Nerd assignments are not repurposed.
 

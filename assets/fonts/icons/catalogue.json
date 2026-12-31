@@ -598,7 +598,9 @@
     {"id":"transport-wide-repeat-one-right", "codepoint":"10139D", "source":"transport-repeat-one.svg", "colour":false, "columns":2, "column":1},
     {"id":"transport-shuffle", "codepoint":"10139E", "source":"transport-shuffle.svg", "colour":false},
     {"id":"transport-wide-shuffle-left", "codepoint":"10139F", "source":"transport-shuffle.svg", "colour":false, "columns":2, "column":0},
-    {"id":"transport-wide-shuffle-right", "codepoint":"1013A0", "source":"transport-shuffle.svg", "colour":false, "columns":2, "column":1}
+    {"id":"transport-wide-shuffle-right", "codepoint":"1013A0", "source":"transport-shuffle.svg", "colour":false, "columns":2, "column":1},
+    {"id":"hudhud-left", "codepoint":"1014D9", "source":"hudhud.svg", "colour":false, "columns":2, "column":0},
+    {"id":"hudhud-right", "codepoint":"1014DA", "source":"hudhud.svg", "colour":false, "columns":2, "column":1}
   ],
   "retired": [
     {"from":"101023", "to":"101032", "was":"large two-column phone icons", "note":"dropped by the owner in 0.3.5; never reused, so an old client can never show something else there"},

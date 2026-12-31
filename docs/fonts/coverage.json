@@ -4454,8 +4454,8 @@
     },
     "stack-icons": {
       "file": "BlitIcons-Regular.ttf",
-      "sha256": "3cdd2e2889451e4f78d21a473df28c7034d4fe1fdcdd551d4cf1db8bcebeee12",
-      "scalar_count": 593,
+      "sha256": "03becd9bfa649d0e37d50d95b5394b32ebd876d3222c3128d44339cc7b95f266",
+      "scalar_count": 595,
       "ranges": [
         [
           "16D2",
@@ -4660,6 +4660,10 @@
         [
           "1013D5",
           "101494"
+        ],
+        [
+          "1014D9",
+          "1014DA"
         ]
       ]
     },
