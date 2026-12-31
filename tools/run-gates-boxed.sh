@@ -16,6 +16,12 @@
 # What is missing ends the run at the start: its gates would be skipped, and
 # a pass would be less.
 #
+# WORCA_CHANGED, when set, names a file with the paths a change touches, one a
+# line: then a change that touches only documents, or only the fonts, runs the
+# suites those can reach, and what was left out is written to the file
+# WORCA_LEFT_OUT names. That is for a quick answer and is never enough to
+# land. Unset, or whenever a path is not one of these, everything runs.
+#
 # The checkout may be a commit's files alone, without its history: the gates
 # that compare a package with its commit get one made of those files.
 set -eu
@@ -100,6 +106,44 @@ part() {
 as_account tools/build-tcc.sh
 as_account tools/build-tcc.sh build/blit/blit-update-helper helper
 as_account tools/build-tcc.sh build/blit/blit-compositor compositor
+# What the changed paths can reach: `everything` unless each one is known.
+reach() {
+    [ -n "${WORCA_CHANGED:-}" ] && [ -s "$WORCA_CHANGED" ] || { echo everything; return; }
+    reached=documents
+    while IFS= read -r path || [ -n "$path" ]; do
+        case $path in
+        *..*|'') reached=everything ;;
+        # The font suite reads these two.
+        docs/font-reference.md|docs/fonts/*|assets/fonts/*) [ "$reached" = everything ] || reached=fonts ;;
+        docs/*.md|docs/images/*|man/*|README.md) ;;
+        *) reached=everything ;;
+        esac
+    done <"$WORCA_CHANGED"
+    echo "$reached"
+}
+reached=$(reach)
+case $reached in
+documents) suites=schema gone='terminal font renderer hibr lifecycle timing renderer-gles root' ;;
+fonts) suites='font schema' gone='terminal renderer hibr lifecycle timing root' ;;
+*) suites=all gone='' ;;
+esac
+if [ -n "${WORCA_LEFT_OUT:-}" ]; then
+    for suite in $gone; do echo "$suite: the change touches only $reached"; done >"$WORCA_LEFT_OUT"
+fi
+if [ "$reached" != everything ]; then
+    echo "run-gates-boxed: a part only, the change touches $reached; left out: $gone"
+    # shellcheck disable=SC2086
+    part some as_account tools/run-gates.sh $suites
+    [ "$reached" != fonts ] || part renderer-gles as_account tools/run-gates.sh renderer-gles
+    part packaging packaging
+    # Not only the suites: each gate skipped inside one, and why.
+    [ -z "${WORCA_LEFT_OUT:-}" ] || sed -n 's/^\([^ ]*\)  *SKIP  *\(.*\)$/\1: skipped: \2/p' "$scratch/log/"* |
+        cut -c1-400 >>"$WORCA_LEFT_OUT"
+    printf '\n'
+    [ -z "$failed" ] || { printf 'RUN_GATES_BOXED_FAIL failed:%s a_part_only: %s\n' "$failed" "$reached"; exit 1; }
+    echo "RUN_GATES_BOXED_PART_PASS reached=$reached left_out=$(echo "$gone" | tr ' ' ,)"
+    exit 0
+fi
 part all as_account tools/run-gates.sh all
 part renderer-gles as_account tools/run-gates.sh renderer-gles
 part root as_root tools/run-gates.sh root

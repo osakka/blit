@@ -170,6 +170,19 @@ of root or systemd fails it. `/` and `/tmp` must be
 root's there, or `/tmp` is replaced: Blit keeps glyphs and keys only under
 directories that are root's.
 
+A box of three quarters of a processor and 2.5 GB is enough. `all` took 42
+minutes there with one gate at a time, 35 with `BLIT_GATE_JOBS=2` and 30 with
+4 (2026-12-31): some gates only wait, and those that a clock judges run alone
+in any case. It computes for 18.
+
+`WORCA_CHANGED`, when set, names a file with the paths a change touches, one a
+line. A change to documents alone then runs `schema` and the package's gates
+in about three minutes; one to the fonts and their guides `font`, `schema`,
+`renderer-gles` and the package's. The last line is then
+`RUN_GATES_BOXED_PART_PASS`, and the file `WORCA_LEFT_OUT` names says what was
+left out. That answers a writer sooner and is never enough to land or to
+release; any other path, or no list, runs everything.
+
 A TCC build is not a gate: the runner never builds, and stops if the binary
 is missing. A performance claim needs diagnostics, measured intervals,
 CPU/RSS and a bounded workload, not a subjective "feels faster".

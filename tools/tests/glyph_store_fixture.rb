@@ -35,6 +35,12 @@ module GlyphStoreFixture
     count ? list.first(count) : list
   end
 
+  # Every glyph of the icon font, parts of wide ones too: [[id, code], ...].
+  def every_icon
+    catalogue = JSON.parse(File.read(File.join(FONTS, 'icons/catalogue.json')))
+    (catalogue['icons'] + catalogue['text_glyphs']).map { |e| [e['id'], e['codepoint'].downcase] }.uniq(&:last).sort
+  end
+
   # Blit's own icons: [[id, code], ...] from the catalogue (single-cell ones).
   def icon_codes(count = nil)
     catalogue = JSON.parse(File.read(File.join(FONTS, 'icons/catalogue.json')))

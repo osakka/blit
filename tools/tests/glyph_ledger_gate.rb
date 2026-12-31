@@ -155,7 +155,13 @@ Dir.mktmpdir('blit-glyph-ledger') do |work|
     # set's last names, drops one now and then (retired for good) and adds a
     # few new ones; a redraw points a kept name at another code.
     rng = Random.new(Integer(ENV.fetch('GLYPH_LEDGER_SEED', '245'), 10))
-    big = F.nerd_codes('md', 3000)
+    # Of Blit's icon font: a third of the Nerd font's size, and every one of
+    # these imports is signed, sent and checked whole.
+    big = F.every_icon
+    light = lambda do |set, release, glyphs|
+      F.make_set(File.join(work, "set-#{set}"), name: set, release: release, glyphs: glyphs, font: F::ICON_FONT,
+                                                 secret: keys[:secret], sign: keys[:sign])
+    end
     sets = %w[x-r1 x-r2 x-r3]
     retired = Hash.new { |h, k| h[k] = [] }
     last = Hash.new { |h, k| h[k] = {} }
@@ -178,11 +184,11 @@ Dir.mktmpdir('blit-glyph-ledger') do |work|
         glyphs.delete(gone)
       end
       (rng.rand(4) + (glyphs.empty? ? 1 : 0)).times do
-        name, code = fresh.pop
+        name, code = fresh.pop || abort('GLYPH_LEDGER_GATE_FAIL the icon font has too few glyphs for so many GLYPH_LEDGER_STEPS')
         glyphs[name] = code
       end
       glyphs[glyphs.keys.sample(random: rng)] = big.sample(random: rng)[1] if rng.rand < 0.3 # a redraw
-      code, body = F.import(PORT, TOKEN, set, make.call(set, "1.#{step}", glyphs))
+      code, body = F.import(PORT, TOKEN, set, light.call(set, "1.#{step}", glyphs))
       unless code == 201
         check(false, "step #{step}: #{set} import -> #{code} #{body.inspect[0, 200]}")
         next
