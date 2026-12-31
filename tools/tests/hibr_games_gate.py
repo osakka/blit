@@ -14,6 +14,10 @@ pointer go had it elsewhere than the screen. What is checked:
   - its lock: the hand's motion from where the game puts the pointer;
   - another window in front, the pointer used there, and back without a
     click: the motion is the game's again;
+  - one of the desktop's own windows in front, and another workspace, longer
+    than a click or a key counts for, and back without either: the motion is
+    the game's again, also when it asks only then (Gitea #240; Hibr from the
+    version FORGETS_NOT names);
   - minimized: X says Iconic and hidden; shown again: as before, the motion too;
   - full screen on and off, twice;
   - the cursor shown again: the screen's pointer is where the game left it,
@@ -37,8 +41,12 @@ import frame_input_gate as fg  # noqa: E402
 
 COMPOSITOR, GAME, HIBR, SESSION = (os.path.abspath(p) for p in sys.argv[1:5])
 MODULES = os.path.abspath(sys.argv[5]) if len(sys.argv) > 5 and sys.argv[5] else ''
+VERSION = tuple(int(n) for n in os.environ.get('HIBR_GAMES_VERSION', '0').split('.'))
 KEY_LEFTALT, KEY_DOWN = 56, 108
+KEY_1, KEY_2 = 2, 3
 LAUNCHER, PLAYED = 1, 2     # the desktop's window ids, in the order they open
+FORGETS_NOT = (0, 99, 640)  # the Hibr that remembers a game was played in when the person comes back
+GESTURE_S = 2.0             # how long a press or a key counts for with Hibr (DT_PTRGESTMS)
 
 
 class Program:
@@ -192,6 +200,38 @@ def motion_is_the_games(joint, game, when):
                 lambda: '%s the hand does not move the game\'s pointer: %r' % (when, game.said()[heard:]))
 
 
+def back_from_the_desktop(joint, game, work):
+    """Away from the game to what is no program's window, and back by the
+    desktop, with no press and no key since: the game, which let the pointer
+    go when it lost the focus, asks again."""
+    def key(*codes):
+        for code in codes:
+            joint.server.inject({'kind': 'key', 'code': code, 'value': 1})
+        for code in reversed(codes):
+            joint.server.inject({'kind': 'key', 'code': code, 'value': 0})
+    folder = os.path.join(work, 'home', 'folder')
+    os.makedirs(folder)
+    for way in ('Files', 'workspace'):
+        if way == 'Files':
+            joint.ask(op='open', target=folder)
+        else:
+            key(KEY_LEFTALT, KEY_2)
+        fg.wait_for(lambda: not joint.window(PLAYED)['focused'], '%s: the game was not left' % way)
+        game.tell('arrow')
+        if way == 'workspace':
+            key(KEY_LEFTALT, KEY_1)
+            joint.front(PLAYED)
+        time.sleep(GESTURE_S + 0.5)
+        if way == 'Files':
+            joint.ask(op='focus', id=PLAYED)
+            joint.front(PLAYED)
+        game.tell('blank')
+        motion_is_the_games(joint, game, 'back from %s' % way)
+    for number in (LAUNCHER, PLAYED):       # Files behind them both again
+        joint.ask(op='focus', id=number)
+        joint.front(number)
+
+
 def play(joint, work):
     fg.wait_for(lambda: os.path.exists(joint.control), 'the desktop did not start', 40)
     fg.wait_for(lambda: 'Xwayland ready on' in joint.compositor_log(), 'Xwayland is not ready', 40)
@@ -238,6 +278,9 @@ def play(joint, work):
     joint.ask(op='focus', id=PLAYED)
     joint.front(PLAYED)
     motion_is_the_games(joint, game, 'after another window')    # without a click
+    remembers = VERSION >= FORGETS_NOT
+    if remembers:
+        back_from_the_desktop(joint, game, work)
 
     for code in (KEY_LEFTALT, KEY_DOWN):
         joint.server.inject({'kind': 'key', 'code': code, 'value': 1})
@@ -279,8 +322,9 @@ def play(joint, work):
     joint.front(LAUNCHER)
     fg.check(not joint.locked(), 'a lock is left after the game')
     launcher.pipe.close()
-    return ('game=in-front,first-click motion=exact(first,after-another-window,after-minimizing) '
-            'minimized=Iconic+hidden,back fullscreen=2 left-at=%s closed=launcher-in-front' % ';'.join(placed))
+    return ('game=in-front,first-click motion=exact(first,after-another-window,%safter-minimizing) '
+            'minimized=Iconic+hidden,back fullscreen=2 left-at=%s closed=launcher-in-front'
+            % ('from-Files,from-a-workspace,' if remembers else '', ';'.join(placed)))
 
 
 def main():

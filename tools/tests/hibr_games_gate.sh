@@ -29,5 +29,5 @@ tcc -std=c99 -Wall $(tools/build-flags.sh --cflags xcb) tools/tests/x_game_clien
 gate_display_setup
 trap gate_display_cleanup EXIT
 echo "HIBR_GAMES_HIBR $version"
-BLIT_GATE_SERVER_ENV="$GATE_DISPLAY_ENV ${BLIT_GATE_SERVER_ENV:-}" python3 tools/tests/hibr_games_gate.py \
+HIBR_GAMES_VERSION=$version BLIT_GATE_SERVER_ENV="$GATE_DISPLAY_ENV ${BLIT_GATE_SERVER_ENV:-}" python3 tools/tests/hibr_games_gate.py \
     "$out/blit-compositor" "$out/x_game_client" "$hibr" "$session" "$modules"
