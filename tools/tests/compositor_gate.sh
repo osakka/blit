@@ -37,8 +37,6 @@ client_sources="tools/tests/wl_standin_client.c $protocol_sources"
 # The system's libwayland and libxkbcommon (tools/build-flags.sh).
 client_cflags=$(tools/build-flags.sh --cflags wayland-client)
 client_libs=$(tools/build-flags.sh --libs wayland-client)
-compositor_cflags=$(tools/build-flags.sh --cflags compositor)
-compositor_libs=$(tools/build-flags.sh --libs compositor)
 # shellcheck disable=SC2086
 tcc -std=c99 -Wall -I"$proto" $client_cflags $client_sources $client_libs -o "$out/wl_standin_client"
 tcc -Wall -Isrc tools/tests/compositor_wire_unit.c -o "$out/compositor_wire_unit"
@@ -55,10 +53,7 @@ if ${CC:-cc} $san -x c -o "$out/san-probe" - >/dev/null 2>&1 <<'PROBE'
 int main(void) { return 0; }
 PROBE
 then
-    # shellcheck disable=SC2086
-    ${CC:-cc} $san -std=c99 -Wall -Wno-unused-function -Isrc -I"$proto" $compositor_cflags \
-        "-DBLIT_BUILD_VERSION=\"asan\"" src/blit_compositor.c $protocol_sources $(tools/build-flags.sh --ime-sources) \
-        $compositor_libs -o "$out/blit-compositor-asan"
+    sh tools/tests/asan_compositor.sh "$proto" "$out/blit-compositor-asan"
     # shellcheck disable=SC2086
     ${CC:-cc} $san -std=c99 -Wall -I"$proto" $client_cflags $client_sources $client_libs \
         -o "$out/wl_standin_client-asan"

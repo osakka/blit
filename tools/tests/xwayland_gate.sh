@@ -41,8 +41,6 @@ fi
 mkdir -p "$out"
 BLIT_PROTOCOL_DIR=$proto sh tools/build-tcc.sh "$out/blit-compositor" compositor >/dev/null
 protocol_sources=$(cat "$proto/sources")
-compositor_cflags=$(tools/build-flags.sh --cflags compositor)
-compositor_libs=$(tools/build-flags.sh --libs compositor)
 xcb_cflags=$(tools/build-flags.sh --cflags xcb)
 xcb_libs=$(tools/build-flags.sh --libs xcb)
 # shellcheck disable=SC2086
@@ -72,10 +70,7 @@ if ${CC:-cc} $san -x c -o "$out/san-probe" - >/dev/null 2>&1 <<'PROBE'
 int main(void) { return 0; }
 PROBE
 then
-    # shellcheck disable=SC2086
-    ${CC:-cc} $san -std=c99 -Wall -Wno-unused-function -Isrc -I"$proto" $compositor_cflags \
-        "-DBLIT_BUILD_VERSION=\"asan\"" src/blit_compositor.c $protocol_sources $(tools/build-flags.sh --ime-sources) \
-        $compositor_libs -o "$out/blit-compositor-asan"
+    sh tools/tests/asan_compositor.sh "$proto" "$out/blit-compositor-asan"
     # As compositor_gate: without address randomisation (GCC 12's
     # AddressSanitizer under this kernel), which Xwayland inherits too.
     norand=
