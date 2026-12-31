@@ -94,12 +94,12 @@ reports. Registering a new owner token is a change to this table.
 | `blit` | `blit` | Blit's icon catalogue, its `icons`, `text_glyphs` and `cell_geometry` entries, and the retired names Blit's registry carries | the entry's `id`, unchanged | terminal-local | the catalogue's revision (SHA-256 of the packaged file) |
 | `x` | `x-<name>` | a set installed on this terminal (Blit: ADR 0245): its `blit-glyph-names` file, its codepoints the terminal's own ledger's | the file's names, unchanged | terminal-local, always | the SHA-256 of its names file and its allocation listing |
 
-Blit's catalogue has 898 ids: 554 icons, 38 text glyphs and 306 cell
+Blit's catalogue has 900 ids: 554 icons, 40 text glyphs and 306 cell
 geometry pieces (window chrome, controls, keys, the player's glyphs and
 the scroll bars).
 They share one namespace (every id is unique across the three lists),
 Hibr already names all of them by id, and all of them are drawn, so all
-898 are in the one set `blit`. They have 898 distinct codepoints, so the
+900 are in the one set `blit`. They have 900 distinct codepoints, so the
 set has no aliases. One icon,
 `hibr-pen`, also has a monochrome text form at U+270E (its `text_alias`);
 a lookup answers its own codepoint, U+101001, and this version of the
@@ -483,8 +483,8 @@ ESC _ 25a1 ; n ; list=sets ; sets=<entry>[,<entry>]* ; more=<0|1> ESC \
 
 `entry = set-id ":" scope ":" count ":" version`, where scope is `p`
 (portable) or `t` (terminal-local) and count is the number of names
-listed for the set (deprecated names are not counted: Blit's 898 ids
-list as 876). Sets are in bytewise order of id; `after` starts
+listed for the set (deprecated names are not counted: Blit's 900 ids
+list as 878). Sets are in bytewise order of id; `after` starts
 the page after that id.
 
 **Names in a set:**
@@ -508,7 +508,7 @@ Example, the first page of the sets on Blit:
 
 ```
 ESC _ 25a1 ; n ; list=sets ESC \
-ESC _ 25a1 ; n ; list=sets ; sets=blit:t:876:<catalogue revision>,emoji:p:3972:18.0,nerd-cod:p:438:3.4.0,... ; more=0 ESC \
+ESC _ 25a1 ; n ; list=sets ; sets=blit:t:878:<catalogue revision>,emoji:p:3972:18.0,nerd-cod:p:438:3.4.0,... ; more=0 ESC \
 ```
 
 ### 7.5 Errors

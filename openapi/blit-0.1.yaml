@@ -3230,7 +3230,7 @@ components:
           minimum: 0
           description: >-
             The names the set lists: aliases included, deprecated and
-            retired names not (blit lists 876 of its 898 ids).
+            retired names not (blit lists 878 of its 900 ids).
         faces:
           type: array
           description: The registry faces that draw the set (registry ids); an installed set's own id.

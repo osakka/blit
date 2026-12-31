@@ -136,6 +136,19 @@ static int sweep(BlitRaster *r, const Item *it, int w, int h)
                it->kind, it->cp, it->label, w, h);
         bad = 1;
     }
+    /* A text glyph is the cell's foreground's (coverage, no colour of its
+       own), and each of its cells has ink. */
+    if (ok && !strcmp(it->kind, "text-glyph")) {
+        long inked = 0;
+        int x, y;
+        if (g.format == BLIT_RASTER_COVERAGE)
+            for (y = 0; y < g.height; ++y) for (x = 0; x < g.width; ++x) inked += g.pixels[y * g.stride + x] != 0;
+        if (inked == 0) {
+            printf("BAD %s U+%X %s %dx%d lost=0 sides=N fallback=%d drawn=1 via=- why=%s\n", it->kind, it->cp,
+                   it->label, w, h, g.fallback, g.format == BLIT_RASTER_COVERAGE ? "no-ink" : "coloured");
+            bad = 1;
+        }
+    }
     if (!ok || g.fallback || l || rr || t || b) {
         printf("BAD %s U+%X %s %dx%d lost=%ld sides=%s%s%s%s fallback=%d drawn=%d via=%s bitmap=%dx%d at=%d,%d calls=%d\n",
                it->kind, it->cp, it->label, w, h, l + rr + t + b,

@@ -376,7 +376,10 @@ that is only tested, not published. The commit is pushed, and the annotated
 tag `vX.Y.Z` on it; its message says what passed. The apt repository's builder
 builds `packaging/build`'s packages from the tag, checks them with
 `packaging/check` and publishes them. A version is out when the public
-address serves it. `releases/` has the records of releases up to 0.3.151; the
+address serves it. A release that changes only glyphs (artwork, catalogue,
+their gates and documents; nothing under `src/`) runs `font`, `schema`,
+`renderer-gles` and the release checks instead of the whole set, and its tag
+says so. `releases/` has the records of releases up to 0.3.151; the
 manifest `build-release.sh` still writes is for its own checks and is not
 committed.
 
