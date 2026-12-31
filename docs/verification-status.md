@@ -9,6 +9,21 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2026-12-31: 0.3.160 the hudhud sign
+
+- **The sign** of the chat app, `hudhud-left` and `-right`, U+1014D9-1014DA,
+  two columns in the text's own colour. The next free codepoint is U+1014DB.
+- **`icon_clip_gate`** now also asks that every glyph in the text's colour has
+  ink in each of its cells and no colour of its own; it fails with one half
+  emptied and with one half coloured.
+- **Gates** at 7ed6dc8f, the shorter set for a release that changes only
+  glyphs, on the build host, not in the box: font and schema 71, renderer-gles
+  74, none skipped.
+- **Release environment (Debian 13):** compositor_gate, xwayland_gate,
+  packaging 3, update_pair_gate 16 cases, rollback_recovery_gate 13.
+- **Published:** the public repository's signature, index, both packages'
+  checksums and the font in it verified.
+
 ## 2026-12-27: 0.3.159 a new install answers its own machine alone
 
 - **The network (SR-9, Gitea #191, the owner's yes of 2026-12-27):** a new
