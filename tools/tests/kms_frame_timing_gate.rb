@@ -127,10 +127,13 @@ Dir.mktmpdir('blit-frame-timing') do |root|
         sleep 0.2
       end
     end
-    # Output that changes continuously, faster than the refresh.
+    # Output that changes continuously, faster than the refresh: some 250
+    # times a second and asleep between. A loop that never slept took a
+    # processor of its own, and Blit's too in a box that has less than one.
     post(port, '/v1/terminal-sessions',
-         'command' => '/bin/sh',
-         'arguments' => ['-c', 'i=0; while :; do i=$((i+1)); printf "\r%08d" $i; done'],
+         'command' => RbConfig.ruby,
+         'arguments' => ['--disable=gems', '-e',
+                         '$stdout.sync = true; i = 0; loop { print format("\r%08d", i += 1); sleep 0.004 }'],
          'display_id' => 'display-1')
     immediate = sample(port)
     settings = get(port, '/v1/settings')
