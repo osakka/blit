@@ -36,6 +36,7 @@ FIRST = 0x102000
 LAST = 0x10fffd
 STEPS = Integer(ENV.fetch('GLYPH_LEDGER_STEPS', '200'), 10)
 
+$stdout.sync = true       # how far it came, also when it is stopped
 $failures = 0
 def check(condition, message)
   if condition

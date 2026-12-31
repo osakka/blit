@@ -126,6 +126,7 @@ module GlyphStoreFixture
     ).merge(extra)
     pid = gate_spawn(env, ENV.fetch('BLIT_GATE_BINARY', File.join(ROOT, 'build/blit/blit-server')), port.to_s,
                      out: File::NULL, err: File::NULL)
+    @server = pid
     Timeout.timeout(20) do
       loop do
         break if (http(port, token, 'GET', '/v1/version').first rescue nil) == 200
@@ -140,7 +141,24 @@ module GlyphStoreFixture
     return unless pid
 
     Process.kill('TERM', pid) rescue nil
-    Process.wait(pid) rescue nil
+    within("the server to end") { Process.wait(pid) rescue nil }
+    @server = nil
+  end
+
+  # No wait here is without an end: a gate that stood still was stopped by the
+  # runner after half an hour, and could not say at what (Worca's box,
+  # 2026-12-31). What it waited for, and what each of the server's threads
+  # was at; then the server is ended, so that nothing of it is left.
+  WAIT_S = 120
+  def within(what, &block)
+    Timeout.timeout(WAIT_S, &block)
+  rescue Timeout::Error
+    threads = Dir["/proc/#{@server}/task/*"].map do |t|
+      %w[comm wchan syscall].map { |f| (File.read(File.join(t, f)).split.first(4).join(' ') rescue '?') }.join(' ')
+    end
+    state = File.read("/proc/#{@server}/status")[/^State:.*/] rescue 'no such process'
+    Process.kill('KILL', @server) rescue nil
+    abort "GLYPH_STORE_FAIL waited #{WAIT_S} s for #{what}; the server (#{@server.inspect}) #{state}; its threads: #{threads.join(' | ')}"
   end
 
   def http(port, token, method, path, body: nil, headers: {})
@@ -151,7 +169,7 @@ module GlyphStoreFixture
       head << "Content-Length: #{body.bytesize}\r\n" if body
       socket.write(head + "\r\n")
       socket.write(body) if body
-      response = socket.read.to_s
+      response = within("the answer to #{method} #{path}") { socket.read.to_s }
       parse(response)
     end
   end
@@ -180,16 +198,17 @@ module GlyphStoreFixture
       socket.write(head)
       first = +''
       Timeout.timeout(30) { first << socket.readpartial(65_536) until first.include?("\r\n\r\n") }
-      return parse(first + (socket.read.to_s rescue '')) unless first.start_with?('HTTP/1.1 100')
+      rest_of = -> { within("the answer to the import of #{set}") { socket.read.to_s rescue '' } }
+      return parse(first + rest_of.call) unless first.start_with?('HTTP/1.1 100')
 
       rest = first.sub(/\AHTTP\/1\.1 100 Continue\r\n\r\n/, '')
       begin
-        socket.write(body)
+        within("the server to take the import of #{set}") { socket.write(body) }
       rescue Errno::EPIPE, Errno::ECONNRESET
         nil
       end
       sent&.call
-      parse(rest + (socket.read.to_s rescue ''))
+      parse(rest + rest_of.call)
     end
   rescue EOFError, Errno::ECONNRESET => e
     [0, e.message]
