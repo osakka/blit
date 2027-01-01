@@ -199,7 +199,16 @@ Dir.mktmpdir('blit-native-auxiliary') do |root|
     _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold move desktop #{joined['client_name']} 7 11")
     check(st.success?,"native user move failed:#{err}")
     sleep 1.4
-    check(request('GET','/v1/auxiliary-displays')['bindings'][0]['state']=='joined','user move invalidated confirmed join')
+    # On a starved host the last look at the desktop is too old for a moment,
+    # and the join waits for a fresh one. It is joined again then, the same
+    # client, and where the user put it: nobody has moved it back.
+    after_move=await('user move invalidated confirmed join') do
+      q=request('GET','/v1/auxiliary-displays')['bindings'][0]
+      q if q['state']=='joined'
+    end
+    check(after_move['session_id']==b['session_id'] && after_move['client_name']==joined['client_name'],'user move made another client')
+    at=request('GET','/v1/login')['desktop']['clients'].find{|c|c['name']==joined['client_name']}
+    check([at['row'],at['column']]==[7,11],"the user's move was undone: #{at.values_at('row','column')}")
     _,err,st=Open3.capture3(env,*AS_USER,'/usr/bin/hibr','-c',"#{LOAD}hold drop desktop #{joined['client_name']}")
     check(st.success?,"native release failed:#{err}")
     await('actual released standby remains alive'){request('GET','/v1/auxiliary-displays')['bindings'][0]['reason']=='native_client_absent_release_unknown'}

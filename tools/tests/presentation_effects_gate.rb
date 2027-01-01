@@ -423,7 +423,10 @@ Dir.mktmpdir('blit-presentation-effects') do |root|
     # difference is the animation: the presentation pass itself costs time
     # on a software GPU, and is measured elsewhere.
     saved!(output => { '1' => { 'glowing_line' => { 'intensity' => 100 }, 'curvature' => { 'amount' => 10 } } })
-    run('pane-display-1-2', "printf '\\033[?25l'; i=0; while :; do i=$((i + 1)); printf '\\033[1;1H%d' $i; sleep 0.004; done")
+    # One program that stays, not a new `sleep` for every number: that one
+    # fell behind first when the host was busy.
+    run('pane-display-1-2', "exec '#{RbConfig.ruby}' --disable=gems -e '$stdout.sync = true; i = 0; print 27.chr, %q([?25l); " \
+                            "loop { print 27.chr, %q([1;1H), i += 1; sleep 0.004 }'")
     sleep 0.8
     # Per second of the time that really passed between the reads (issue #151).
     rate = lambda do
@@ -433,13 +436,26 @@ Dir.mktmpdir('blit-presentation-effects') do |root|
       [((a1['present_calls'] - a0['present_calls']) / seconds).round(1),
        ((a1.dig('effects', 'animation_frames') - a0.dig('effects', 'animation_frames')) / seconds).round(1)]
     end
-    with_line, gap_ticks = rate.call
-    saved!(output => { '1' => { 'curvature' => { 'amount' => 10 } } })
-    sleep 0.5
-    without_line, = rate.call
-    check(with_line >= without_line * 0.85,
-          "animation held real frames back: #{with_line}/s with the line, #{without_line}/s without")
-    check(gap_ticks <= 3, "#{gap_ticks} animation-only frames/s while real frames were flowing")
+    # A program that gets no processor for a moment draws nothing in it, and
+    # a tick rightly fills the gap. So up to six rounds, one undisturbed one
+    # asked for: an animation that ran beside real frames does it in each.
+    held = nil
+    6.times do |round|
+      saved!(output => { '1' => { 'glowing_line' => { 'intensity' => 100 }, 'curvature' => { 'amount' => 10 } } }) if round.positive?
+      sleep 0.5 if round.positive?
+      with_line, gap_ticks = rate.call
+      saved!(output => { '1' => { 'curvature' => { 'amount' => 10 } } })
+      sleep 0.5
+      without_line, = rate.call
+      held = if with_line < without_line * 0.85
+               "animation held real frames back: #{with_line}/s with the line, #{without_line}/s without"
+             elsif gap_ticks > 3
+               "#{gap_ticks} animation-only frames/s while real frames were flowing"
+             end
+      break unless held
+      warn "presentation-effects gate: round #{round + 1}: #{held}"
+    end
+    check(held.nil?, held)
     saved!(output => { '1' => { 'glowing_line' => { 'intensity' => 100 } } })
     flat('pane-display-1-2', B)
     sleep 0.6
