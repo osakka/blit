@@ -94,6 +94,10 @@ Dir.mktmpdir('blit-open') do |root|
     # Now the hotplug the ticket is about.
     (1...NODES).each { |index| File.write(File.join(root, "event#{index}"), '') }
     sleep(NODES * OPEN_DELAY_US / 1_000_000.0 + 2.0)
+    # A starved host takes longer than that; the loop is judged over all of it.
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
+    sleep 0.2 until get('/v1/input/devices').fetch('count') == NODES ||
+                    Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
     performance = get('/v1/diagnostics/runtime').fetch('performance')
     # Blit's own time, without waiting for a processor (ADR 0250): the open's
     # injected delay is a sleep, and stays in it.
