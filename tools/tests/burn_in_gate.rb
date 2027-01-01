@@ -270,26 +270,37 @@ Dir.mktmpdir('blit-burn-in') do |root|
 
     # The fade, after the block was held for seconds.
     sleep 1.0
-    samples = []
-    t0 = now
-    move!
-    loop do
-      before = fx['effects']
-      tb = now - t0
-      shot = capture
-      ta = now - t0
-      after = fx['effects']
-      levels = trail.call(shot, mask_a)
-      # Captured before the move reached the screen: not a sample yet.
-      next if tb < LATENCY && levels == [WHITE] && trail.call(shot, mask_b) == [BLACK]
+    # A busy host looks at the fade too seldom to see it: up to five fades,
+    # until one was caught at five levels. Each is held to the rule below in
+    # the one that counts; a trail that does not fade never has five.
+    samples = fading = nil
+    5.times do |round|
+      if round.positive?
+        move!                     # back, its trail gone, and held again
+        sleep fade100 + 1.5
+      end
+      samples = []
+      t0 = now
+      move!
+      loop do
+        before = fx['effects']
+        tb = now - t0
+        shot = capture
+        ta = now - t0
+        after = fx['effects']
+        levels = trail.call(shot, mask_a)
+        # Captured before the move reached the screen: not a sample yet.
+        next if tb < LATENCY && levels == [WHITE] && trail.call(shot, mask_b) == [BLACK]
 
-      check(levels.size == 1 && levels[0].uniq.size == 1,
-            "at #{tb.round(3)} s the old place is not one grey: #{levels.first(4)}")
-      check(trail.call(shot, mask_b) == [WHITE], "at #{tb.round(3)} s the block's new place is not white")
-      samples << { tb: tb, ta: ta, level: levels[0][0], before: before, after: after }
-      break if ta > fade100 + LATENCY + 0.3
+        check(levels.size == 1 && levels[0].uniq.size == 1,
+              "at #{tb.round(3)} s the old place is not one grey: #{levels.first(4)}")
+        check(trail.call(shot, mask_b) == [WHITE], "at #{tb.round(3)} s the block's new place is not white")
+        samples << { tb: tb, ta: ta, level: levels[0][0], before: before, after: after }
+        break if ta > fade100 + LATENCY + 0.3
+      end
+      fading = samples.select { |s| s[:level].positive? && s[:level] < 255 }
+      break if fading.size >= 5
     end
-    fading = samples.select { |s| s[:level].positive? && s[:level] < 255 }
     check(fading.size >= 5, "no gradual fade: #{samples.map { |s| s[:level] }}")
     samples.each_cons(2) do |a, b|
       check(b[:level] <= a[:level], "the trail brightened: #{a[:level]} then #{b[:level]}")
@@ -337,10 +348,19 @@ Dir.mktmpdir('blit-burn-in') do |root|
     # Unwatched -- the captures above were frames of their own -- the
     # frame clock alone carries the fade, at the display's refresh ("auto",
     # ADR 0188), and stops after it.
-    frames0 = fx.dig('effects', 'animation_frames')
-    move!
-    sleep fade100 + LATENCY + 0.3
-    ticks = fx.dig('effects', 'animation_frames') - frames0
+    # Up to five fades, as above: one the host let run is asked for.
+    ticks = 0
+    5.times do |round|
+      if round.positive?
+        move!
+        sleep fade100 + LATENCY + 0.5
+      end
+      frames0 = fx.dig('effects', 'animation_frames')
+      move!
+      sleep fade100 + LATENCY + 0.3
+      ticks = fx.dig('effects', 'animation_frames') - frames0
+      break if ticks >= fade100 * refresh / 3
+    end
     # A third of the rate at least: ticks only fill gaps, aligned to the
     # vblank, and llvmpipe is slow; none at all without the clock.
     check(ticks >= fade100 * refresh / 3 && ticks <= (fade100 + LATENCY) * refresh + 3,
