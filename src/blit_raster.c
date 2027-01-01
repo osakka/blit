@@ -12,6 +12,7 @@
 #include "../vendor/harfbuzz/hb.h"
 #include "../vendor/harfbuzz/hb-ft.h"
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -1712,17 +1713,32 @@ static int draw_colour_glyph(BlitRaster *raster, unsigned glyph_index, RasterEnt
         for (x = 0; x < width; ++x) {
             int sx0 = x * bitmap->width / width;
             int sx1 = (x + 1) * bitmap->width / width;
-            unsigned sums[4] = {0, 0, 0, 0}, count = 0;
-            int sx, sy, c;
+            unsigned sums[4] = {0, 0, 0, 0}, count;
+            int sx, sy;
             unsigned char *out = entry->pixels +
                 (y + y0) * entry->glyph.stride + (x + x0) * 4;
             if (sx1 <= sx0) sx1 = sx0 + 1;
-            for (sy = sy0; sy < sy1; ++sy)
-                for (sx = sx0; sx < sx1; ++sx) {
-                    const unsigned char *in = bitmap->buffer + sy * bitmap->pitch + sx * 4;
-                    for (c = 0; c < 4; ++c) sums[c] += in[c];
-                    ++count;
+            for (sy = sy0; sy < sy1; ++sy) {
+                const unsigned char *in = bitmap->buffer + sy * bitmap->pitch + sx0 * 4;
+                for (sx = sx0; sx < sx1; ) {
+                    int stop = sx1 - sx > 257 ? sx + 257 : sx1;
+                    uint32_t lo = 0, hi = 0;
+                    for (; sx < stop; ++sx, in += 4) {
+                        uint32_t pixel;
+                        memcpy(&pixel, in, 4); /* no alignment or aliasing assumed */
+                        lo += pixel & 0xff00ffU;
+                        hi += (pixel >> 8) & 0xff00ffU;
+                    }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+                    sums[3] += lo & 0xffffU; sums[1] += lo >> 16;
+                    sums[2] += hi & 0xffffU; sums[0] += hi >> 16;
+#else
+                    sums[0] += lo & 0xffffU; sums[2] += lo >> 16;
+                    sums[1] += hi & 0xffffU; sums[3] += hi >> 16;
+#endif
                 }
+            }
+            count = (unsigned)((sx1 - sx0) * (sy1 - sy0));
             out[0] = (unsigned char)(sums[2] / count);
             out[1] = (unsigned char)(sums[1] / count);
             out[2] = (unsigned char)(sums[0] / count);
