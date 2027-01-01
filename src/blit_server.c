@@ -2755,7 +2755,6 @@ int main(int argc, char **argv)
             if (runtime.update_helper_fd >= 0 &&
                 FD_ISSET(runtime.update_helper_fd, &readable))
                 service_update_helper(&runtime);
-            service_glyph_import(&runtime);
             for (i = 0; i < BLIT_MAX_HTTP_CLIENTS; ++i) {
                 if (runtime.http_clients[i].used &&
                     !runtime.http_clients[i].update_installing &&
@@ -2770,6 +2769,10 @@ int main(int argc, char **argv)
                     service_http_response(&runtime, i);
             }
         }
+        /* Outside the ready-only block: the wake of a worker that ends just as
+           select() times out is drained above, and nothing says it again. The
+           import's client then waited until something else happened. */
+        service_glyph_import(&runtime);
         /* User-space stream data remains actionable even when select() timed
            out because the kernel socket was already drained. Service it
            outside the ready-only block so bounded stream batches cannot spin
