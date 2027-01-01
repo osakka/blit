@@ -9,6 +9,30 @@ Linux DRM/KMS, composing frames on the GPU with OpenGL ES (Mesa, loaded at run
 time) or on the CPU, with no X11, Wayland or SDL underneath. For current facts
 read the README, `docs/architecture.md`, `docs/features.md` and `docs/api.md`.
 
+## 2027-01-01: 0.3.161 an import's answer, and emoji drawn sooner
+
+The first two changes that were written, tested, reviewed and landed by Worca.
+
+- **A glyph import's answer could be lost** (5cc02316, since 0.3.148): when
+  the import's worker ended just as the loop had woken by its own timeout,
+  the wake was taken and nobody looked; the client waited until something
+  else happened. Found by glyph_ledger_gate in Worca's box of three quarters
+  of a processor, where it stood still for half an hour. Shown by making the
+  moment certain in a copy: without the change the first import is never
+  answered, with it ten of ten.
+- **An emoji's first drawing** (585ebe1c) takes about a quarter less
+  processor time, measured with TCC at 30-33 px; the 40% of the commit's
+  title was an earlier form's. 182,286 pictures, every colour glyph at every
+  size, are the same to the byte.
+- **The gates** hold in that box: some fifteen were repaired for a host that
+  gives them little. One gate at a time takes about 70 minutes there; four at
+  once was tried in twelve whole runs here, five of them green, and is not
+  used.
+- **Gates:** the whole set passed in Worca's box (Debian 13) on 5cc02316
+  before it landed; the run before, for its review, counted 320 passed, 12
+  skipped, none failed. The release commit after it changes the version and
+  documents only; what ran on that one is in the tag's message.
+
 ## 2026-12-31: 0.3.160 the hudhud sign
 
 - **The sign** of the chat app, `hudhud-left` and `-right`, U+1014D9-1014DA,

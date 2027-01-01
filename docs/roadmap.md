@@ -5,7 +5,7 @@ internal issue tracker's, not GitHub's. What already works is in
 [features](features.md); the plans and restart notes from the 0.1 and 0.2
 lines are kept in [history](history/roadmap-0.1-0.2.md).
 
-## Where we are (0.3.158, 2026-12-27)
+## Where we are (0.3.161, 2027-01-01)
 
 Blit is the display server under Hibr, released continuously through Hibr's
 apt repository. Native KMS is the only way it presents, composed on the GPU
@@ -32,6 +32,9 @@ Since 0.3.137:
   with the real Hibr desktop (`hibr_games_gate`).
 - **Releases by tag** (since 0.3.151), and gates that need no particular
   host (0.3.157).
+- **Developed on Worca** (since 2027-01-01): a change is written, tested in a
+  box of three quarters of a processor, reviewed and landed there. Releases
+  stay by hand.
 
 What each release before that brought is in [features](features.md) and the
 [verification ledger](verification-status.md).
@@ -40,9 +43,10 @@ What each release before that brought is in [features](features.md) and the
 
 ### 1. The mouse in a game you come back to (#240)
 
-After leaving a game and coming back, the mouse can stay dead. First a test
-with the real desktop that shows it, then the repair, on whichever side it
-is. Before games are advertised to the public.
+Hibr forgot that a game had been played in when its player went to one of the
+desktop's own windows or another workspace, and refused it the pointer until a
+click. Repaired in Hibr 0.99.640; `hibr_games_gate` has the case. Open until
+the owner has played with it: whether that was all of it.
 
 ### 2. Performance and smoothness
 

@@ -54,8 +54,9 @@ bar, and its games open as windows of the desktop.
   pointer is where the game left it (0.3.156).
 - **Leaving and coming back.** A minimized game is told that it is hidden,
   and can ask for the pointer and for full screen again when it is back
-  (0.3.154, 0.3.155). One fault is open: the mouse can stay dead in a game
-  after you leave it and come back (Gitea #240).
+  (0.3.154, 0.3.155). Coming back from one of the desktop's
+  own windows or another workspace needs Hibr 0.99.640 or newer for the
+  mouse to come back by itself; before, a click in the game did it.
 - **The keyboard** goes to the window you focused: Steam cannot take it away
   from your game, only ask the desktop for it.
 - **Frames** go from the game to Blit without a copy when the GPU allows it.
@@ -177,8 +178,7 @@ says so, and Hibr's frame stays off, as for Firefox.
   on a real machine. Still open: a measured proof that a Proton game keeps
   the display's refresh rate
   ([ADR 0228](adr/0228-blit-is-the-compositor-for-programs.md) phase 2's
-  milestone E, Gitea #169), and a mouse that can stop working in a game
-  after you leave it and come back (Gitea #240).
+  milestone E, Gitea #169).
 - **Programs' menus in Hibr's bar** (the global menu): Blit's side is in
   0.3.77, Hibr's to follow. Qt and KDE programs, and GTK 3 ones with the
   appmenu module, get it; Firefox and GTK 4 programs keep their own menus.
