@@ -854,7 +854,8 @@ def pacing_part(desk, standin, env, display, work):
         output = printed()
         check('STANDIN presentation presented=12 discarded=0 refresh=50000000' in output,
               'presentation feedback:\n' + output)
-        check('STANDIN done draws=12 releases=12 frames=11' in output, 'counts:\n' + output)
+        # The last drawing's frame event is 50 ms after it: before the close, or not.
+        check(re.search(r'STANDIN done draws=12 releases=12 frames=1[12]$', output, re.M), 'counts:\n' + output)
     finally:
         if client.poll() is None:
             client.kill()

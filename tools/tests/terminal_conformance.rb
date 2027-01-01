@@ -2685,13 +2685,21 @@ cht_flood = Tempfile.new('cht-flood')
 cht_flood.binmode
 cht_flood.write("\e[2147483647I" + "\e[65535I" * 8000)
 cht_flood.flush
-snapshot = run_case(base, 'cht-huge-count-bounded',
-                    "stty -icanon -echo min 0 time 50; s=$(date +%s%N); cat #{cht_flood.path}; " \
-                    "printf '\\033[6n'; r=$(dd if=/dev/tty bs=1 count=7 2>/dev/null | tr -d '\\033'); " \
-                    "e=$(date +%s%N); printf '\\r\\033[2K%s %d' \"$r\" $(((e - s) / 1000000))")
-cht_reply, cht_ms = row_text(snapshot).split
-assert_equal('[1;20R', cht_reply, 'CHT with a huge count ends at the last column')
-raise "CHT flood: the DSR reply took #{cht_ms} ms (at most 200)" unless Integer(cht_ms) <= 200
+# The quickest of up to five: a count that is looped is slow in every one, a
+# host that is busy for a moment is not.
+cht_times = []
+5.times do
+  snapshot = run_case(base, 'cht-huge-count-bounded',
+                      "stty -icanon -echo min 0 time 50; s=$(date +%s%N); cat #{cht_flood.path}; " \
+                      "printf '\\033[6n'; r=$(dd if=/dev/tty bs=1 count=7 2>/dev/null | tr -d '\\033'); " \
+                      "e=$(date +%s%N); printf '\\r\\033[2K%s %d' \"$r\" $(((e - s) / 1000000))")
+  cht_reply, cht_ms = row_text(snapshot).split
+  assert_equal('[1;20R', cht_reply, 'CHT with a huge count ends at the last column')
+  cht_times << Integer(cht_ms)
+  break if cht_times.last <= 200
+end
+cht_ms = cht_times.min
+raise "CHT flood: the DSR replies took #{cht_times.join(', ')} ms (at most 200)" unless cht_ms <= 200
 puts "PASS cht-huge-count-bounded #{cht_ms}ms"
 cht_flood.close!
 

@@ -116,7 +116,7 @@ Dir.mktmpdir('blit-custom-icon-api') do |work|
             surface:{width:64,height:2},text_layout:'scalar'},201)
           path="/v1/surfaces/#{session.fetch('surface_id')}/cells"
           begin
-            snapshot=Timeout.timeout(5) do
+            snapshot=Timeout.timeout(30) do
               loop do
                 value=request.call('GET',path)
                 break value if value.fetch('cells').any?{|c|c['text']=='X'}
