@@ -1536,12 +1536,32 @@ static void draw_graphic(KmsOutput *output, const BlitGraphicsDraw *draw,
     }
 }
 
-static void draw_view(KmsOutput *output, const BlitFont *font,
+/* What the parts of one view's drawing share: its cells' size, the
+   rectangle it repaints and its pictures. */
+typedef struct {
+    KmsOutput *output;
+    const BlitFont *font;
+    const BlitFont *wide_font;
+    const BlitKmsSurfaceView *view;
+    BlitGraphicsDraw *draws;
+    int draw_count;
+    int cw, ch;
+    int first_row, last_row, first_column, last_column;
+    int clip_x0, clip_y0, clip_x1, clip_y1;
+    int italic_lean;
+    uint32_t floor_colour;
+    BlitInkRegion ink;
+} KmsViewDraw;
+
+/* Read by the cells and the cursor; reset at the start of every view. */
+static KmsRowWords kms_view_words;
+
+/* Sets up the drawing of a view and fills its floor: the rectangle it
+   repaints, the pictures it holds. 0 when there is nothing to repaint. */
+static int view_begin(KmsViewDraw *v, KmsOutput *output, const BlitFont *font,
                       const BlitFont *wide_font,
                       const BlitKmsSurfaceView *view)
 {
-    int row;
-    int column;
     int cw = view->cell_width > 0 ? view->cell_width :
         (font != NULL && font->width > 0 ? font->width : KMS_FONT_W);
     int ch = view->cell_height > 0 ? view->cell_height :
@@ -1550,17 +1570,12 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
     int last_row = view->rows;
     int first_column = 0;
     int last_column = view->columns;
-    int background_uniform = 1;
-    int background_seen = 0;
     int italic_lean = (ch + 15) / 16;
-    uint32_t uniform_background = 0;
     uint32_t floor_colour = view->default_background;
     /* ADR 0226: the frame's draw list grows with the pictures; kept. */
     static BlitGraphicsDrawList list;
-    static KmsRowWords row_words;
     BlitGraphicsDraw *draws = NULL;
     int draw_count = 0;
-    int draw_index;
     int clip_x0;
     int clip_y0;
     int clip_x1;
@@ -1576,10 +1591,10 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         if (last_row > view->rows) last_row = view->rows;
         if (last_column > view->columns) last_column = view->columns;
     }
-    if (last_row <= first_row || last_column <= first_column) return;
-    row_words.row = -1;     /* the last frame's, or another view's */
+    if (last_row <= first_row || last_column <= first_column) return 0;
+    kms_view_words.row = -1;     /* the last frame's, or another view's */
     /* ADR 0241: a word's slices change together. */
-    kms_words_widen(font, view, &row_words, &first_column, &last_column, first_row, last_row);
+    kms_words_widen(font, view, &kms_view_words, &first_column, &last_column, first_row, last_row);
     ink = blit_ink_region(font, first_column, first_row, last_column, last_row,
                            view->columns, view->rows);
     first_column = ink.x0; first_row = ink.y0;
@@ -1593,9 +1608,9 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
     if (clip_y1 > view->origin_y + view->rows * ch)
         clip_y1 = view->origin_y + view->rows * ch;
     if (last_row <= first_row || last_column <= first_column)
-        return;
+        return 0;
     /* ADR 0245: the session's view while its cells are drawn; off again at
-       the end (effects:), the only way out from here. */
+       the end of draw_view, the only way out from here. */
     output->glyph_view = view->glyph_view;
     output->info.drawn_cells += (unsigned long long)(last_column-first_column) *
                                  (last_row-first_row);
@@ -1611,10 +1626,51 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
                                            view->graphics_count, &list);
         draws = list.draws;
     }
-    for (draw_index = 0; draw_index < draw_count; ++draw_index)
-        if (draws[draw_index].z < KMS_GRAPHICS_Z_UNDER_BACKGROUND)
-            draw_graphic(output, &draws[draw_index], view->origin_x,
-                         view->origin_y, clip_x0, clip_y0, clip_x1, clip_y1);
+    v->output = output; v->font = font; v->wide_font = wide_font;
+    v->view = view; v->draws = draws; v->draw_count = draw_count;
+    v->cw = cw; v->ch = ch;
+    v->first_row = first_row; v->last_row = last_row;
+    v->first_column = first_column; v->last_column = last_column;
+    v->clip_x0 = clip_x0; v->clip_y0 = clip_y0;
+    v->clip_x1 = clip_x1; v->clip_y1 = clip_y1;
+    v->italic_lean = italic_lean; v->floor_colour = floor_colour;
+    v->ink = ink;
+    return 1;
+}
+
+/* Which of the three layers of pictures a z belongs to: under the
+   backgrounds, between them and the text, over the text. */
+static int view_layer_of(int z)
+{
+    if (z < KMS_GRAPHICS_Z_UNDER_BACKGROUND) return 0;
+    return z < 0 ? 1 : 2;
+}
+
+/* The pictures of one layer, once a view. */
+static void view_layer(const KmsViewDraw *v, int layer)
+{
+    int draw_index;
+    for (draw_index = 0; draw_index < v->draw_count; ++draw_index)
+        if (view_layer_of(v->draws[draw_index].z) == layer)
+            draw_graphic(v->output, &v->draws[draw_index], v->view->origin_x,
+                         v->view->origin_y, v->clip_x0, v->clip_y0,
+                         v->clip_x1, v->clip_y1);
+}
+
+/* The cells' backgrounds, over the floor. */
+static void view_backgrounds(const KmsViewDraw *v)
+{
+    KmsOutput *output = v->output;
+    const BlitKmsSurfaceView *view = v->view;
+    int cw = v->cw, ch = v->ch;
+    int first_row = v->first_row, last_row = v->last_row;
+    int first_column = v->first_column, last_column = v->last_column;
+    uint32_t floor_colour = v->floor_colour;
+    int row;
+    int column;
+    int background_uniform = 1;
+    int background_seen = 0;
+    uint32_t uniform_background = 0;
     /* Hibr themes commonly paint a single background across a complete
        surface.  Detect that case once so the hot cell loop does not invoke
        fill_rect for every cell; mixed backgrounds retain the exact old path. */
@@ -1660,11 +1716,23 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
             }
         }
     }
-    for (draw_index = 0; draw_index < draw_count; ++draw_index)
-        if (draws[draw_index].z >= KMS_GRAPHICS_Z_UNDER_BACKGROUND &&
-            draws[draw_index].z < 0)
-            draw_graphic(output, &draws[draw_index], view->origin_x,
-                         view->origin_y, clip_x0, clip_y0, clip_x1, clip_y1);
+}
+
+/* The cells' glyphs, shadows, lines and frames, one cell after another. */
+static void view_cells(const KmsViewDraw *v)
+{
+    KmsOutput *output = v->output;
+    const BlitFont *font = v->font;
+    const BlitFont *wide_font = v->wide_font;
+    const BlitKmsSurfaceView *view = v->view;
+    int cw = v->cw, ch = v->ch;
+    int clip_x0 = v->clip_x0, clip_y0 = v->clip_y0;
+    int clip_x1 = v->clip_x1, clip_y1 = v->clip_y1;
+    int italic_lean = v->italic_lean;
+    uint32_t floor_colour = v->floor_colour;
+    BlitInkRegion ink = v->ink;
+    int row;
+    int column;
     output->glyph_clip_active = blit_font_has_overhang(font);
     output->glyph_clip_x0 = clip_x0; output->glyph_clip_y0 = clip_y0;
     output->glyph_clip_x1 = clip_x1; output->glyph_clip_y1 = clip_y1;
@@ -1701,7 +1769,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
             if (!(attr & KMS_ATTR_CONTINUATION) && blit_chrome_colour(cp))
                 draw_window_cell(output, font, cp, x, y, glyph_width, ch, &pens);
             else if (!(attr & KMS_ATTR_CONTINUATION))
-                draw_cell_ink(output, font, wide_font, view, &row_words, row, column,
+                draw_cell_ink(output, font, wide_font, view, &kms_view_words, row, column,
                     x, y + (KMS_FRAMED_PRESSED(attr) ? 1 : 0), cw, ch, fg, lean, (attr & 1) != 0,
                     KMS_ICON_PEN(attr));
             if (!(attr & KMS_ATTR_CONTINUATION) && (attr & 4))
@@ -1735,10 +1803,21 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         }
     }
     output->glyph_clip_active = 0;
-    for (draw_index = 0; draw_index < draw_count; ++draw_index)
-        if (draws[draw_index].z >= 0)
-            draw_graphic(output, &draws[draw_index], view->origin_x,
-                         view->origin_y, clip_x0, clip_y0, clip_x1, clip_y1);
+}
+
+/* The cursor, over everything else in the view. */
+static void view_cursor(const KmsViewDraw *v)
+{
+    KmsOutput *output = v->output;
+    const BlitFont *font = v->font;
+    const BlitFont *wide_font = v->wide_font;
+    const BlitKmsSurfaceView *view = v->view;
+    int cw = v->cw, ch = v->ch;
+    int first_row = v->first_row, last_row = v->last_row;
+    int first_column = v->first_column, last_column = v->last_column;
+    int clip_x0 = v->clip_x0, clip_y0 = v->clip_y0;
+    int clip_x1 = v->clip_x1, clip_y1 = v->clip_y1;
+    int italic_lean = v->italic_lean;
     /* The cursor is part of the terminal view, not an output-wide overlay.
        A partial repaint may only write inside its cell damage rectangle;
        drawing the cursor outside that rectangle corrupts the retained scene
@@ -1766,7 +1845,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
         if (cursor_attr & KMS_ATTR_WIDE) cursor_cells = 2;
         if (cursor_column >= last_column ||
             cursor_column + cursor_cells <= first_column)
-            goto effects;
+            return;
         cursor_x = view->origin_x + cursor_column * cw;
         if (view->cursor_style == 3 || view->cursor_style == 4)
             fill_rect(output, cursor_x, cursor_y + ch - 1,
@@ -1797,7 +1876,7 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
                         uint32_t a=from->attributes;
                         uint32_t cp=from->codepoint;
                         if (!cp || (a & (KMS_ATTR_CONTINUATION|KMS_ATTR_CONCEAL))) continue;
-                        draw_cell_ink(output,font,wide_font,view,&row_words,sy,sx,
+                        draw_cell_ink(output,font,wide_font,view,&kms_view_words,sy,sx,
                             view->origin_x+sx*cw,view->origin_y+sy*ch,cw,ch,cursor_bg,
                             (a & KMS_ATTR_ITALIC)?italic_lean:0,(a & 1)!=0,KMS_ICON_PEN(a));
                     }
@@ -1816,10 +1895,23 @@ static void draw_view(KmsOutput *output, const BlitFont *font,
                     KMS_ICON_PEN(cursor_attr), KMS_FACE(cursor_attr));
         }
     }
-effects:
+}
+
+static void draw_view(KmsOutput *output, const BlitFont *font,
+                      const BlitFont *wide_font,
+                      const BlitKmsSurfaceView *view)
+{
+    KmsViewDraw v;
+    if (!view_begin(&v, output, font, wide_font, view)) return;
+    view_layer(&v, 0);
+    view_backgrounds(&v);
+    view_layer(&v, 1);
+    view_cells(&v);
+    view_layer(&v, 2);
+    view_cursor(&v);
     output->glyph_view = NULL;
     /* ADR 0186: last, over the rectangle repainted above. */
-    apply_view_effects(output, view, clip_x0, clip_y0, clip_x1, clip_y1);
+    apply_view_effects(output, view, v.clip_x0, v.clip_y0, v.clip_x1, v.clip_y1);
 }
 
 static int wait_flip(BlitKms *kms, KmsOutput *output)
